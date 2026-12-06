@@ -15,7 +15,8 @@ import unittest
 
 import concordium_trust as ct
 
-FIX = Path(__file__).parent / 'tests_fixtures' / 'concordium'
+ROOT = Path(__file__).resolve().parent
+FIX = ROOT / 'tests_fixtures' / 'concordium'
 
 
 def load(name):
@@ -156,11 +157,14 @@ class EvidenceTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('CCD_LIVE') == '1', 'set CCD_LIVE=1 to run against testnet')
 class LiveTestnetTests(unittest.TestCase):
     def test_live_green_and_red(self):
+        receipt = json.loads((ROOT / 'proof' / 'live-run.json').read_text())
         g = ct.SellerCheck()
-        self.assertTrue(g.check('ccd:testnet:1346').ok)
-        self.assertFalse(g.check('ccd:testnet:11').ok)
+        active = g.check(receipt['seller'])
+        self.assertTrue(active.ok, active.reasons)
+        revoked = g.check(receipt['revocable_seller'])
+        self.assertFalse(revoked.ok)
+        self.assertEqual(revoked.agent.get('status'), 'Revoked', revoked.reasons)
         self.assertFalse(g.check('ccd:testnet:0').ok)
-        self.assertTrue(g.check('ccd:testnet:1300').ok)
         self.assertFalse(g.check('ccd:testnet:12').ok)
 
 
@@ -626,9 +630,13 @@ class SignedPayTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('CCD_LIVE') == '1', 'set CCD_LIVE=1 to dry-run on testnet')
 class LivePaymentTests(unittest.TestCase):
     def test_live_dry_run_pays_verified_seller(self):
-        rec = ct.pay_seller('live-1', 'ccd:testnet:1300', 250000, BUYER, cap_micro_ccd=1_000_000)
+        receipt = json.loads((ROOT / 'proof' / 'live-run.json').read_text())
+        approved_payment = json.loads((ROOT / 'proof' / 'approval-run.json').read_text())['payment']
+        self.assertEqual(receipt['seller'], approved_payment['seller'])
+        rec = ct.pay_seller('live-1', receipt['seller'], 250000, receipt['buyer'],
+                            cap_micro_ccd=receipt['budget_micro_ccd'])
         self.assertEqual(rec['outcome'], 'simulated', rec['reasons'])
         self.assertFalse(rec['paid'])  # a dry run is never a payment
-        # Independent read of what the node executed, not what we asked.
-        self.assertEqual(rec['payment']['receiver'], PAYEE_1300)
+        # Compare what the node executed to the payee recorded in the published approval.
+        self.assertEqual(rec['payment']['receiver'], approved_payment['payee'])
         self.assertEqual(rec['payment']['amount_micro_ccd'], '250000')
