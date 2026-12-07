@@ -130,6 +130,57 @@ class SellerCheckTests(unittest.TestCase):
         self.assertFalse(v.ok)
 
 
+
+class SameRuleTests(unittest.TestCase):
+    """The page check (check.py) and the payment guard must agree on one recorded seller:
+    active, a card with no badge that matches the chain, owner identity 2 of 3, 0.25 CCD under 1 CCD.
+    The fixture is seller 1300's recorded reads with the badge removed (tests_fixtures/concordium)."""
+    def native(self, **changes):
+        import judge
+        fx = load('native_no_badge_1300.json')
+        for key, value in changes.items():
+            fx[key].update(value)
+        return judge.native_seller_case(fx)
+
+    def test_no_badge_matching_card_passes_page_and_payment_guard(self):
+        import check as ck
+        page, rec, calls = self.native()
+        self.assertEqual(page.verdict, ck.PAY, page.summary)
+        self.assertEqual(rec['outcome'], 'simulated', rec['reasons'])
+        self.assertEqual(len(calls), 1)
+        self.assertIs(rec['evidence']['card']['anchor_match'], True)
+
+    def test_no_badge_changed_card_refused_by_both(self):
+        import check as ck
+        page, rec, calls = self.native(verify_agent_card={'match': False})
+        self.assertEqual(page.verdict, ck.REFUSE)
+        self.assertEqual(rec['outcome'], 'refused')
+        self.assertEqual(calls, [])
+        self.assertIn('does not match the one registered on chain', ' '.join(rec['reasons']))
+
+    def test_wrong_badge_refused_by_both_without_anchor_fallback(self):
+        import check as ck
+        wrong = {'issues': [{'severity': 'error',
+                             'message': 'badge short form does not match the on-chain token address'}]}
+        page, rec, calls = self.native(check_badge=wrong, verify_agent_card={'match': True})
+        self.assertEqual(page.verdict, ck.REFUSE)
+        self.assertEqual(rec['outcome'], 'refused')
+        self.assertEqual(calls, [])
+        self.assertIn('badge', ' '.join(rec['reasons']))
+
+    def test_anchor_check_error_fails_closed(self):
+        fx = load('native_no_badge_1300.json')
+
+        class Flaky(FixtureRegistry):
+            def call(self, tool, args):
+                if tool == 'verify_agent_card':
+                    raise OSError('registry busy')
+                if tool == 'check_badge':
+                    return copy.deepcopy(fx['check_badge'])
+                return super().call(tool, args)
+        self.assertFalse(gate(registry=Flaky()).check('ccd:testnet:1300').ok)
+
+
 class EvidenceTests(unittest.TestCase):
     def test_evidence_file_is_sealed_and_tamper_evident(self):
         v = gate().check('ccd:testnet:1346')

@@ -2,8 +2,10 @@
 
 Before an agent may pay a seller agent, Human Yes asks three questions:
 1. Is the seller registered and Active in the CIS-8004 Agent Registry?
-2. Is the seller's Concordium Badge valid? (card fetched, hash matches the chain,
-   badge fields well formed, owner and contracts match)
+2. Does the seller's card match the chain? A card with a Concordium Badge needs a
+   valid badge. A card with no badge passes only when it is the card registered on
+   chain, because Concordium says agents built on Concordium need no badge. This is
+   the same rule as check.py's card_check.
 3. Is the seller's owner account backed by an identity provider, with encrypted
    identity shares held by anonymity revokers at a threshold of 2 or more?
 
@@ -22,6 +24,8 @@ from pathlib import Path
 import re
 import subprocess
 import urllib.request
+
+from check import NO_BADGE
 
 MCP_URL = os.environ.get('CCD_REGISTRY_MCP', 'https://agent-registry-mcp.concordium.com/mcp')
 HELPER = Path(__file__).parent / 'concordium' / 'credential.mjs'
@@ -121,8 +125,19 @@ class SellerCheck:
                   'on_chain_sha256': (badge.get('on_chain') or {}).get('metadata_hash_hex') or agent.get('metadata_hash_hex'),
                   'http_status': badge.get('http_status'), 'badge_valid': badge.get('badge_valid'),
                   'checks': badge.get('checks'), 'errors': errors}
+        # Same rule as check.card_check: a valid badge passes; a card whose only error is a missing
+        # badge passes when it matches the on-chain anchor; anything else refuses.
         if badge.get('badge_valid') is not True:
-            v.reasons.append('Seller badge is not valid' + (': ' + errors[0] if errors else '.'))
+            if errors and all(NO_BADGE in e for e in errors):
+                try:
+                    anchor = self.registry.call('verify_agent_card', {'token_id': token}) or {}
+                except (OSError, ValueError, KeyError) as exc:
+                    anchor = {'match': None, 'error': 'anchor check failed: ' + type(exc).__name__}
+                v.card['anchor_match'] = anchor.get('match')
+                if anchor.get('match') is not True:
+                    v.reasons.append('The card has no badge and does not match the one registered on chain.')
+            else:
+                v.reasons.append('Seller badge is not valid' + (': ' + errors[0] if errors else '.'))
         try:
             cred = self.credentials(agent['owner_account'])
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
@@ -421,6 +436,7 @@ def main():
     v = SellerCheck().check(seller)
     print(json.dumps({'seller': seller, 'ok': v.ok, 'reasons': v.reasons,
                       'owner': v.agent.get('owner_account'), 'badge_valid': v.card.get('badge_valid'),
+                      'anchor_match': v.card.get('anchor_match'),
                       'ip_identity': v.exhibit.get('ip_identity'),
                       'threshold': v.exhibit.get('revocation_threshold'),
                       'revokers': sorted(v.exhibit.get('revokers', {}))}, indent=2))

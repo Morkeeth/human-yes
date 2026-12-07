@@ -1,4 +1,5 @@
 """Verify the published Human Yes run and try its payment gates without keys."""
+import copy
 import json
 import re
 import tempfile
@@ -9,6 +10,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
+import check as ck
 import concordium_approval as ca
 from concordium_trust import SellerCheck, dry_run_transfer, pay_seller, read_credentials
 
@@ -16,6 +18,42 @@ from concordium_trust import SellerCheck, dry_run_transfer, pay_seller, read_cre
 ROOT = Path(__file__).resolve().parent
 RECEIPT = ROOT / 'proof' / 'live-run.json'
 APPROVAL_RECEIPT = ROOT / 'proof' / 'approval-run.json'
+FIXTURES = ROOT / 'tests_fixtures' / 'concordium'
+NATIVE_FIXTURE = FIXTURES / 'native_no_badge_1300.json'
+
+
+class RecordedRegistry:
+    """Answers the three registry calls both checks make from one recorded fixture."""
+    def __init__(self, fixture):
+        self.fixture = fixture
+
+    def call(self, tool, args):
+        if tool not in ('agent_of', 'check_badge', 'verify_agent_card'):
+            raise AssertionError('unexpected registry call: ' + tool)
+        return copy.deepcopy(self.fixture[tool])
+
+
+def native_seller_case(fixture=None):
+    """Runs one recorded seller through the page check and the payment guard, offline.
+
+    The seller is active, its card has no badge but matches the chain, and its owner identity is 2 of 3.
+    Returns the page report, the payment record and the dry-run calls the guard made."""
+    fx = fixture or json.loads(NATIVE_FIXTURE.read_text())
+    amount, cap = fx['amount_micro_ccd'], fx['cap_micro_ccd']
+    page = ck.check_seller(fx['seller'], 'testnet', amount, cap, registry=RecordedRegistry(fx),
+                           identity=lambda account, network: fx['credential'])
+    calls = []
+
+    def recorded_dry_run(buyer, payee, micro, memo_hex):
+        calls.append((buyer, payee, micro, memo_hex))
+        rec = json.loads((FIXTURES / 'dryrun_ok.json').read_text())
+        rec.update(sender=buyer, receiver=payee, amount_micro_ccd=str(micro), memo_hex=memo_hex)
+        return rec
+
+    guard = SellerCheck(registry=RecordedRegistry(fx), credentials=lambda account: fx['credential'])
+    record = pay_seller('judge-native-no-badge', fx['seller'], amount, fx['credential']['account'], cap,
+                        check=guard, runner=recorded_dry_run)
+    return page, record, calls
 
 
 def require(condition, message):
@@ -146,7 +184,8 @@ def main():
     require(allowed['outcome'] == 'simulated', 'Active seller dry run failed: ' + '; '.join(allowed['reasons']))
     evidence = allowed['evidence']
     identity = evidence['exhibit']
-    print(f"{active}  Active · badge valid · owner identity threshold "
+    card = 'badge valid' if evidence['card'].get('badge_valid') is True else 'no badge, card matches the chain'
+    print(f"{active}  Active · {card} · owner identity threshold "
           f"{identity['revocation_threshold']} of {len(identity['revokers'])}", flush=True)
     print('0.25 CCD under the 1 CCD cap      Testnet dry run passed', flush=True)
 
@@ -159,6 +198,14 @@ def main():
     require(registry_state == 'Revoked' and blocked['outcome'] == 'refused',
             'Could not confirm a revoked seller refusal: ' + '; '.join(blocked['reasons']))
     print(f'{revoked}  Revoked · 0.25 CCD payment refused', flush=True)
+
+    page, native, native_calls = native_seller_case()
+    require(page.verdict == ck.PAY and native['outcome'] == 'simulated' and len(native_calls) == 1,
+            'The page check and the payment guard disagree on a seller with no badge: page %s, guard %s (%s)'
+            % (page.verdict, native['outcome'], '; '.join(native['reasons'])))
+    print('\nRecorded fixture · seller 1300 with its badge removed, offline', flush=True)
+    print('Active · no badge, card matches the chain · owner identity threshold 2 of 3', flush=True)
+    print('0.25 CCD under the 1 CCD cap      Page check PAY · payment guard dry run passed', flush=True)
 
     print('\nEarlier run · finalized transactions read from the public testnet node', flush=True)
     result = run_node(ROOT / 'concordium' / 'verify_run.mjs', RECEIPT, evidence['agent']['agent_wallet'],
