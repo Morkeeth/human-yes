@@ -236,9 +236,10 @@ def _decide(rep):
                        'this exact payment.' % (ccd(rep.amount_micro), ccd(rep.cap_micro)))
     else:
         rep.verdict = PAY
-        rep.summary = ('Every check passed and %s CCD is within your %s CCD cap. If this deal goes wrong, '
-                       'a real, identifiable person is accountable. This does not prove the seller is honest.'
-                       % (ccd(rep.amount_micro), ccd(rep.cap_micro)))
+        within = (' and %s CCD is within your %s CCD cap' % (ccd(rep.amount_micro), ccd(rep.cap_micro))
+                  if rep.amount_micro else '')
+        rep.summary = ('Every check passed%s. If this deal goes wrong, a real, identifiable person is '
+                       'accountable. This does not prove the seller is honest.' % within)
     return rep
 
 

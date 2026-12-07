@@ -50,6 +50,11 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(ck.EXIT[rep.verdict], 0)
         self.assertIn('does not prove the seller is honest', rep.summary)
 
+    def test_no_amount_does_not_claim_an_amount(self):
+        rep = self.run_check(amount=0)
+        self.assertEqual(rep.verdict, ck.PAY)
+        self.assertNotIn('0 CCD', rep.summary)
+
     def test_cap_is_inclusive(self):
         self.assertEqual(self.run_check(amount=1_000_000).verdict, ck.PAY)
 
