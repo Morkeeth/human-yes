@@ -85,26 +85,33 @@ class SellerCheckTests(unittest.TestCase):
     def test_second_verified_agent_passes(self):
         self.assertTrue(gate().check('ccd:testnet:1300').ok)
 
-    def test_real_owner_with_one_revoker_is_refused(self):
-        # Token 12: its owner credential on testnet has threshold 1 of 1 revoker,
-        # and its badge lacks tokenAddress. Both failures are reported.
+    def test_real_owner_with_one_revoker_is_refused_for_its_badge_only(self):
+        # Token 12: its owner credential on testnet has threshold 1 of 1 revoker, which that
+        # revoker can meet, and its badge lacks tokenAddress. Only the badge fails.
         cred = load('credential_owner_12.json')['credentials'][0]
         self.assertEqual(cred['revocation_threshold'], 1)
         v = gate().check('ccd:testnet:12')
         self.assertFalse(v.ok)
         text = ' '.join(v.reasons)
         self.assertIn('badge', text)
-        self.assertIn('threshold', text)
+        self.assertNotIn('threshold', text)
 
     def test_unknown_agent_is_refused(self):
         v = gate().check('ccd:testnet:999999')
         self.assertFalse(v.ok)
         self.assertIn('not registered', ' '.join(v.reasons))
 
-    def test_credential_below_threshold_is_refused(self):
-        def weak(account):
+    def test_threshold_one_passes(self):
+        def one(account):
             data = copy.deepcopy(fixture_credentials(account))
             data['credentials'][0]['revocation_threshold'] = 1
+            return data
+        self.assertTrue(gate(credentials=one).check('ccd:testnet:1346').ok)
+
+    def test_credential_threshold_revokers_cannot_meet_is_refused(self):
+        def weak(account):
+            data = copy.deepcopy(fixture_credentials(account))
+            data['credentials'][0]['revocation_threshold'] = 2
             data['credentials'][0]['revokers'] = {'1': data['credentials'][0]['revokers']['1']}
             return data
         v = gate(credentials=weak).check('ccd:testnet:1346')

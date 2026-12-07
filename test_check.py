@@ -1,0 +1,205 @@
+"""Offline tests for check.py: verdicts, inputs, payee identity, fail-closed and escaping."""
+import json
+import unittest
+
+import check as ck
+
+OWNER = '4feUwnLc2VwcUi3ra7itkiEA6jQ9BPmCcLBZ5UF1mERii7LFBD'
+WALLET = '3dt3UMPzRASZndjmKpSWgCP2HhmoxZrgs8FDPtZjNHZzj13hhB'
+
+
+def agent(**kw):
+    a = {'token_id': '1391', 'token_id_u64': 1391, 'token_address': 'JyP9VyutM5xqvktMPE7Zf',
+         'owner_account': OWNER, 'agent_wallet': OWNER, 'status': 'Active',
+         'agent_uri': 'https://example.org/card.json'}
+    a.update(kw)
+    return a
+
+
+class FakeRegistry:
+    def __init__(self, agent_record, badge_valid=True, issues=None, fail=None):
+        self.agent, self.badge_valid, self.issues, self.fail = agent_record, badge_valid, issues or [], fail
+        self.calls = []
+
+    def call(self, tool, args):
+        self.calls.append((tool, args))
+        if self.fail == tool:
+            raise ck.Unreachable('The Concordium Agent Registry is busy or down (test). Try again in a minute.')
+        if tool in ('agent_of', 'agent_by_token_address'):
+            return self.agent
+        if tool == 'check_badge':
+            return {'badge_valid': self.badge_valid, 'issues': self.issues}
+        raise AssertionError(tool)
+
+
+def person(ip=0, threshold=2, revokers=3):
+    def read(account, network):
+        return {'credentials': [{'type': 'normal', 'ip_identity': ip, 'revocation_threshold': threshold,
+                                 'revokers': {str(i): 'x' for i in range(1, revokers + 1)}}]}
+    return read
+
+
+class Verdicts(unittest.TestCase):
+    def run_check(self, seller='1391', amount=250_000, cap=1_000_000, registry=None, identity=None, network='testnet'):
+        return ck.check_seller(seller, network, amount, cap, registry or FakeRegistry(agent()),
+                               identity or person())
+
+    def test_pay_within_cap(self):
+        rep = self.run_check()
+        self.assertEqual(rep.verdict, ck.PAY)
+        self.assertEqual(ck.EXIT[rep.verdict], 0)
+        self.assertIn('does not prove the seller is honest', rep.summary)
+
+    def test_cap_is_inclusive(self):
+        self.assertEqual(self.run_check(amount=1_000_000).verdict, ck.PAY)
+
+    def test_over_cap_holds(self):
+        rep = self.run_check(amount=1_000_001)
+        self.assertEqual(rep.verdict, ck.HOLD)
+        self.assertEqual(ck.EXIT[rep.verdict], 2)
+
+    def test_revoked_refuses_even_under_cap(self):
+        rep = self.run_check(registry=FakeRegistry(agent(status='Revoked', revocation_reason='retired')))
+        self.assertEqual(rep.verdict, ck.REFUSE)
+        self.assertIn('retired', rep.summary)
+
+    def test_failed_seller_skips_identity_reads(self):
+        def never(account, network):
+            raise AssertionError('identity read after a failed check')
+        rep = self.run_check(registry=FakeRegistry(agent(status='Revoked')), identity=never)
+        self.assertEqual(rep.verdict, ck.REFUSE)
+        self.assertEqual([c.ok for c in rep.checks], [False, True, None, None])
+
+    def test_revoked_refuses_over_cap_not_hold(self):
+        rep = self.run_check(amount=5_000_000, registry=FakeRegistry(agent(status='Revoked')))
+        self.assertEqual(rep.verdict, ck.REFUSE)
+
+    def test_unregistered_refuses(self):
+        self.assertEqual(self.run_check(registry=FakeRegistry(None)).verdict, ck.REFUSE)
+
+    def test_bad_badge_refuses(self):
+        reg = FakeRegistry(agent(), badge_valid=False,
+                           issues=[{'severity': 'error', 'message': 'card URL did not return HTTP 200'}])
+        rep = self.run_check(registry=reg)
+        self.assertEqual(rep.verdict, ck.REFUSE)
+        self.assertIn('HTTP 200', rep.summary)
+
+    def test_threshold_one_still_passes(self):
+        # 105 testnet owners have threshold 1 of 3: one revoker can reveal them, which is more revealable.
+        self.assertEqual(self.run_check(identity=person(threshold=1, revokers=3)).verdict, ck.PAY)
+
+    def test_owner_whose_revokers_cannot_reveal_refuses(self):
+        self.assertEqual(self.run_check(identity=person(threshold=3, revokers=2)).verdict, ck.REFUSE)
+        self.assertEqual(self.run_check(identity=person(threshold=0, revokers=3)).verdict, ck.REFUSE)
+
+    def test_owner_without_identity_provider_refuses(self):
+        rep = self.run_check(identity=person(ip=None))
+        self.assertEqual(rep.verdict, ck.REFUSE)
+
+    def test_separate_payee_wallet_is_checked(self):
+        seen = []
+
+        def read(account, network):
+            seen.append(account)
+            return person(ip=None if account == WALLET else 0)(account, network)
+        rep = self.run_check(registry=FakeRegistry(agent(agent_wallet=WALLET)), identity=read)
+        self.assertEqual(seen, [OWNER, WALLET])
+        self.assertEqual(rep.payee, WALLET)
+        self.assertEqual(rep.verdict, ck.REFUSE)
+        self.assertIn(WALLET, rep.summary)
+
+    def test_registry_down_cannot_verify(self):
+        rep = self.run_check(registry=FakeRegistry(agent(), fail='check_badge'))
+        self.assertEqual(rep.verdict, ck.UNKNOWN)
+        self.assertEqual(ck.EXIT[rep.verdict], 3)
+        self.assertIn('Do not pay', rep.summary)
+
+    def test_node_down_cannot_verify(self):
+        def down(account, network):
+            raise ck.Unreachable('The public testnet node did not answer the identity read. Try again.')
+        self.assertEqual(self.run_check(identity=down).verdict, ck.UNKNOWN)
+
+    def test_malformed_answer_cannot_verify(self):
+        self.assertEqual(self.run_check(registry=FakeRegistry({'status': 'Active'})).verdict, ck.UNKNOWN)
+
+
+class Inputs(unittest.TestCase):
+    def test_forms(self):
+        self.assertEqual(ck.parse_seller('1700', 'testnet'), ('testnet', 'agent_of', {'token_id': 1700}))
+        self.assertEqual(ck.parse_seller('ccd:mainnet:5', 'testnet'), ('mainnet', 'agent_of', {'token_id': 5}))
+        self.assertEqual(ck.parse_seller(' JyP9Wyvf6eH86fGqyhfK4 ', 'testnet'),
+                         ('testnet', 'agent_by_token_address', {'token_address': 'JyP9Wyvf6eH86fGqyhfK4'}))
+
+    def test_rejects_junk(self):
+        for bad in ('', 'ccd:devnet:1', '<script>', '0OIl0OIl0OIl0OIl', '1' * 41):
+            with self.assertRaises(ValueError):
+                ck.parse_seller(bad, 'testnet')
+
+    def test_network_follows_ccd_ref(self):
+        reg = FakeRegistry(agent())
+        rep = ck.check_seller('ccd:mainnet:1391', 'testnet', 0, 1, reg, person())
+        self.assertEqual(rep.network, 'mainnet')
+        self.assertTrue(all(args['network'] == 'mainnet' for _, args in reg.calls))
+
+    def test_unknown_network_refuses_without_calls(self):
+        reg = FakeRegistry(agent())
+        self.assertEqual(ck.check_seller('1', 'devnet', 0, 1, reg, person()).verdict, ck.REFUSE)
+        self.assertEqual(reg.calls, [])
+
+    def test_ccd_amounts(self):
+        self.assertEqual(ck.parse_ccd('0.25', 'Amount'), 250_000)
+        self.assertEqual(ck.parse_ccd('1', 'Cap'), 1_000_000)
+        self.assertEqual(ck.ccd(1_500_000), '1.5')
+        self.assertEqual(ck.ccd(2_000_000), '2')
+        for bad in ('-1', 'abc', '0.0000001', 'NaN'):
+            with self.assertRaises(ValueError):
+                ck.parse_ccd(bad, 'Amount')
+
+
+class RegistryRetry(unittest.TestCase):
+    def test_busy_registry_raises_unreachable_after_retries(self):
+        reg = ck.Registry(url='http://127.0.0.1:9/mcp', tries=2, sleep=lambda s: None)
+        with self.assertRaises(ck.Unreachable) as e:
+            reg.call('agent_of', {'network': 'testnet', 'token_id': 1})
+        self.assertIn('Try again', str(e.exception))
+
+
+class Output(unittest.TestCase):
+    def test_json_report_round_trips(self):
+        rep = ck.check_seller('1391', 'testnet', 0, 1, FakeRegistry(agent()), person())
+        data = json.loads(json.dumps(rep.to_json()))
+        self.assertEqual(data['verdict'], ck.PAY)
+        self.assertEqual(len(data['checks']), 4)
+
+
+
+class Page(unittest.TestCase):
+    def test_registry_strings_are_escaped(self):
+        import app
+        payload = '"><img src=x onerror="fetch(1)">'
+        rep = ck.check_seller('1391', 'testnet', 0, 1, FakeRegistry(agent(agent_uri=payload)), person())
+        html = app.page({'seller': '"><script>alert(1)</script>'}, rep)
+        self.assertNotIn('<img', html)
+        self.assertNotIn('<script', html)
+        self.assertIn('&lt;img', html)
+
+    def test_page_says_what_and_who_and_has_no_script(self):
+        import app
+        html = app.page({})
+        self.assertIn('Check who your agent is paying.', html)
+        self.assertIn('For teams that let AI agents buy', html)
+        self.assertNotIn('<script', html)
+
+    def test_hold_links_to_the_approval_proof(self):
+        import app
+        rep = ck.check_seller('1391', 'testnet', 2_000_000, 1_000_000, FakeRegistry(agent()), person())
+        self.assertIn('signed approval on testnet', app.result_html(rep))
+
+    def test_bad_amount_refuses_without_lookup(self):
+        import app
+        rep = app.run({'seller': '1391', 'amount': 'lots'})
+        self.assertEqual(rep.verdict, ck.REFUSE)
+
+
+if __name__ == '__main__':
+    unittest.main()

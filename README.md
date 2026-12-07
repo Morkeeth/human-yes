@@ -2,6 +2,37 @@
 
 **A buying agent checks who it’s paying before it spends. Over budget, it waits for approval of that exact payment.**
 
+## Check any seller before your agent pays it
+
+For teams that let AI agents buy data, reports or API calls from other agents on Concordium. You need Python 3.11+ and Node.js 20+. No wallet, no keys, nothing is sent.
+
+```sh
+git clone https://github.com/Morkeeth/human-yes.git
+cd human-yes
+(cd concordium && npm ci)
+python3 app.py          # then open http://127.0.0.1:8402
+```
+
+Or from the command line, with any seller in Concordium's Agent Registry:
+
+```sh
+python3 check.py 1391 --amount 0.25 --cap 1          # PAY
+python3 check.py 1391 --amount 1.5 --cap 1           # HOLD FOR APPROVAL
+python3 check.py 1392                                # REFUSE: the owner revoked it
+python3 check.py <token id or badge address> --network mainnet
+```
+
+Each check answers four questions from live chain data:
+
+1. Is the seller registered and active in the Agent Registry?
+2. Does its served card match the on-chain hash, owner and contracts, with a valid Concordium badge?
+3. Did an identity provider verify the owner, with anonymity revokers who can reveal the person under a court order?
+4. Is the account that actually receives the payment (the agent wallet) identity-verified too?
+
+The answer is one word. `PAY` (exit 0): every check passed and the amount is within your cap. `HOLD FOR APPROVAL` (exit 2): the checks passed, the amount is over your cap. `REFUSE` (exit 1): a check failed. `CANNOT VERIFY` (exit 3): the registry or node did not answer, so do not pay. A buying agent can gate its payment on the exit code, or call `GET /api/check?seller=1391&amount=0.25&cap=1` on the local page for JSON.
+
+A pass means a real, identifiable person is accountable for the seller. It does not prove the seller is honest.
+
 ## Run the proof
 
 You need Python 3.11+, Node.js 20+, and internet access to GitHub, npm, and Concordium testnet. You need no wallet or keys, and the command sends no transactions.
@@ -51,7 +82,7 @@ The [application receipt](proof/live-run.json) also records the initial approval
 
 A procurement agent buying a vendor report has two decisions to make. Is this seller eligible to get paid? Has the buyer authorized the amount?
 
-1. The buyer looks up the seller through the Concordium Agent Registry MCP. It requires an active registration, a valid Verified by Concordium badge, and a seller owner account with an identity credential and at least two required revokers.
+1. The buyer looks up the seller through the Concordium Agent Registry MCP. It requires an active registration, a valid Verified by Concordium badge, and a seller owner account with an identity credential its anonymity revokers can open under a court order.
 2. The buyer can pay in native CCD below or at its cap. Above the cap, it holds the request for a separate signer. The approval covers the buyer, payee, seller, amount, token, network, request ID, one-time nonce and expiry. A change to the amount invalidates the approval.
 3. The transfer memo references the request, seller and hash of the evidence used to make the decision. An approved over-cap payment also commits to the approval signature. The application reports a payment as paid once the node confirms the finalized sender, payee, amount and memo.
 4. A later purchase checks the registry again. If the seller has been revoked, the buyer refuses the payment.

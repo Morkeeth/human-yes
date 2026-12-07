@@ -1,0 +1,287 @@
+"""Check any Concordium seller agent before your agent pays it.
+
+    python3 check.py <seller> [--network testnet|mainnet] [--amount CCD] [--cap CCD]
+
+<seller> is a token id (1700), a badge token address (JyP9Wyvf6eH86fGqyhfK4)
+or ccd:<network>:<token id>. The answer is one of:
+
+    PAY                 every seller check passed and the amount is within your cap
+    HOLD FOR APPROVAL   every seller check passed, but the amount is over your cap
+    REFUSE              a seller check failed
+    CANNOT VERIFY       the registry or the node did not answer; do not pay
+
+Exit codes: 0 PAY, 2 HOLD FOR APPROVAL, 1 REFUSE, 3 CANNOT VERIFY, so a buying
+agent can gate a payment on this command. Read only: no keys, nothing is sent.
+"""
+import argparse
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+MCP_URL = os.environ.get('CCD_REGISTRY_MCP', 'https://agent-registry-mcp.concordium.com/mcp')
+HELPER = Path(__file__).parent / 'concordium' / 'credential.mjs'
+NETWORKS = ('testnet', 'mainnet')
+GRPC_HOSTS = {'testnet': 'grpc.testnet.concordium.com', 'mainnet': 'grpc.mainnet.concordium.software'}
+EXPLORER = 'https://ccdexplorer.io/{network}/account/{account}'
+MICRO = Decimal(1_000_000)
+
+PAY, HOLD, REFUSE, UNKNOWN = 'PAY', 'HOLD FOR APPROVAL', 'REFUSE', 'CANNOT VERIFY'
+EXIT = {PAY: 0, REFUSE: 1, HOLD: 2, UNKNOWN: 3}
+
+_CCD_REF = re.compile(r'ccd:(testnet|mainnet):(\d{1,19})')
+_TOKEN_ID = re.compile(r'\d{1,19}')
+_TOKEN_ADDRESS = re.compile(r'[1-9A-HJ-NP-Za-km-z]{12,40}')
+
+
+class Unreachable(Exception):
+    """The registry or the node did not answer. The caller must not pay."""
+
+
+class Registry:
+    """JSON-RPC client for Concordium's hosted Agent Registry MCP, with retries."""
+    def __init__(self, url=MCP_URL, tries=3, sleep=time.sleep):
+        self.url, self.tries, self.sleep = url, tries, sleep
+
+    def call(self, tool, args):
+        body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                           'params': {'name': tool, 'arguments': args}}).encode()
+        last = ''
+        for attempt in range(self.tries):
+            try:
+                req = urllib.request.Request(self.url, data=body, headers={
+                    'content-type': 'application/json', 'accept': 'application/json, text/event-stream'})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    result = json.loads(r.read())['result']
+                text = result['content'][0]['text']
+                if not result.get('isError'):
+                    return json.loads(text)
+                if 'RPC' not in text and 'rpc' not in text:
+                    return {'_error': text[:300]}
+                last = text[:120]
+            except (OSError, ValueError, KeyError) as exc:
+                last = type(exc).__name__
+            if attempt + 1 < self.tries:
+                self.sleep(2 * (attempt + 1))
+        raise Unreachable('The Concordium Agent Registry is busy or down (%s). Try again in a minute.' % last)
+
+
+def read_identity(account, network):
+    """Reads an account's identity credential from a public Concordium node."""
+    env = {**os.environ, 'CCD_GRPC_HOST': GRPC_HOSTS[network]}
+    for attempt in (1, 2, 3):
+        try:
+            out = subprocess.run(['node', str(HELPER), account], capture_output=True, text=True,
+                                 timeout=60, check=True, env=env)
+            return json.loads(out.stdout)
+        except FileNotFoundError:
+            raise Unreachable('Node.js is needed to read identity credentials. Install Node 20+ and run '
+                              '(cd concordium && npm ci).')
+        except (subprocess.SubprocessError, ValueError) as exc:
+            if 'Cannot find package' in (getattr(exc, 'stderr', '') or ''):
+                raise Unreachable('Run (cd concordium && npm ci) first.')
+            if attempt == 3:
+                raise Unreachable('The public %s node did not answer the identity read. Try again.' % network)
+            time.sleep(2 * attempt)
+
+
+def parse_seller(text, network):
+    """Returns (network, lookup tool, lookup args) or raises ValueError in plain words."""
+    text = (text or '').strip()
+    m = _CCD_REF.fullmatch(text)
+    if m:
+        if m.group(1) != network:
+            network = m.group(1)
+        return network, 'agent_of', {'token_id': int(m.group(2))}
+    if _TOKEN_ID.fullmatch(text):
+        return network, 'agent_of', {'token_id': int(text)}
+    if _TOKEN_ADDRESS.fullmatch(text):
+        return network, 'agent_by_token_address', {'token_address': text}
+    raise ValueError('Give a token id (1700), a badge token address (JyP9Wyvf6eH86fGqyhfK4) '
+                     'or ccd:testnet:1700.')
+
+
+def parse_ccd(text, name):
+    try:
+        value = Decimal(str(text))
+    except InvalidOperation:
+        raise ValueError('%s must be a number of CCD, like 0.25.' % name)
+    if not value.is_finite() or value < 0 or value * MICRO != int(value * MICRO):
+        raise ValueError('%s must be zero or more CCD, at most 6 decimals.' % name)
+    return int(value * MICRO)
+
+
+@dataclass
+class Check:
+    name: str
+    ok: object  # True, False, or None when not run
+    detail: str
+
+
+@dataclass
+class Report:
+    network: str
+    seller_input: str
+    verdict: str = UNKNOWN
+    summary: str = ''
+    checks: list = field(default_factory=list)
+    agent: dict = field(default_factory=dict)
+    payee: str = ''
+    amount_micro: int = 0
+    cap_micro: int = 0
+    checked_at: str = ''
+
+    def to_json(self):
+        return {'verdict': self.verdict, 'summary': self.summary, 'network': self.network,
+                'seller': self.seller_input, 'token_id': self.agent.get('token_id_u64', self.agent.get('token_id')),
+                'token_address': self.agent.get('token_address'), 'owner_account': self.agent.get('owner_account'),
+                'payee': self.payee or None, 'agent_uri': self.agent.get('agent_uri'),
+                'amount_micro_ccd': self.amount_micro, 'cap_micro_ccd': self.cap_micro,
+                'checks': [{'check': c.name, 'ok': c.ok, 'detail': c.detail} for c in self.checks],
+                'checked_at': self.checked_at}
+
+
+def _identity_check(name, account, network, identity):
+    """Passes when an identity provider stands behind the account and its anonymity revokers can reveal
+    the person. A lower revocation threshold means fewer revokers are needed, so it never weakens this."""
+    cred = identity(account, network)
+    first = (cred.get('credentials') or [{}])[0]
+    revokers = first.get('revokers') or {}
+    threshold = first.get('revocation_threshold')
+    if first.get('ip_identity') is None:
+        return Check(name, False, 'No identity provider stands behind %s.' % account)
+    if type(threshold) is not int or threshold < 1 or len(revokers) < threshold:
+        return Check(name, False, 'Identity provider %s, but its anonymity revokers cannot reveal the person '
+                     '(%s of %d needed).' % (first.get('ip_identity'), threshold, len(revokers)))
+    return Check(name, True, 'Identity provider %s verified a real person. Any %d of %d anonymity revokers can '
+                 'reveal them under a court order.' % (first.get('ip_identity'), threshold, len(revokers)))
+
+
+def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000, registry=None, identity=None,
+                 now=None):
+    """Runs every seller check and returns a Report with one verdict. Fails closed."""
+    registry = registry or Registry()
+    identity = identity or read_identity
+    rep = Report(network=network, seller_input=str(seller), amount_micro=amount_micro, cap_micro=cap_micro,
+                 checked_at=(now or datetime.now(timezone.utc)).isoformat(timespec='seconds'))
+    if network not in NETWORKS:
+        rep.verdict, rep.summary = REFUSE, 'Network must be testnet or mainnet.'
+        return rep
+    try:
+        network, tool, args = parse_seller(seller, network)
+    except ValueError as exc:
+        rep.verdict, rep.summary = REFUSE, str(exc)
+        return rep
+    rep.network = network
+    try:
+        agent = registry.call(tool, {'network': network, **args})
+        if not agent or agent.get('_error'):
+            rep.checks.append(Check('Registered in the Agent Registry', False,
+                                    'No agent with this id is registered on %s.' % network))
+            return _decide(rep)
+        rep.agent = agent
+        status = agent.get('status')
+        reason = agent.get('revocation_reason')
+        rep.checks.append(Check('Registered and active', status == 'Active',
+                                'Active in the Agent Registry.' if status == 'Active' else
+                                'The owner revoked this agent%s.' % (': ' + reason if reason else '')
+                                if status == 'Revoked' else 'Status is %s.' % status))
+        badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']}) or {}
+        issues = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
+        rep.checks.append(Check('Agent card matches the chain', badge.get('badge_valid') is True,
+                                'The served card matches its on-chain hash, owner and contracts, with a well formed '
+                                'Concordium badge.' if badge.get('badge_valid') is True else
+                                'Badge not valid: ' + (issues[0] if issues else 'no details.')))
+        owner = agent.get('owner_account')
+        wallet = agent.get('agent_wallet')
+        rep.payee = wallet or owner
+        if any(c.ok is not True for c in rep.checks):
+            skipped = 'Not checked: an earlier check already failed.'
+            rep.checks += [Check('Owner is a verified person', None, skipped),
+                           Check('Payee is a verified person', None, skipped)]
+            return _decide(rep)
+        rep.checks.append(_identity_check('Owner is a verified person', owner, network, identity))
+        if wallet and wallet != owner:
+            c = _identity_check('Payee is a verified person', wallet, network, identity)
+            c.detail = 'Payments go to %s, not the owner. %s' % (wallet, c.detail)
+            rep.checks.append(c)
+        else:
+            rep.checks.append(Check('Payee is a verified person', rep.checks[-1].ok,
+                                    'Payments go to the owner account checked above.'))
+    except Unreachable as exc:
+        rep.verdict, rep.summary = UNKNOWN, str(exc) + ' Do not pay until a check succeeds.'
+        return rep
+    except (KeyError, TypeError, AttributeError) as exc:
+        rep.verdict, rep.summary = UNKNOWN, 'The registry answer was not in the expected shape (%s). ' \
+            'Do not pay.' % type(exc).__name__
+        return rep
+    return _decide(rep)
+
+
+def _decide(rep):
+    failed = [c for c in rep.checks if c.ok is not True]
+    if failed or not rep.checks:
+        rep.verdict = REFUSE
+        rep.summary = 'Do not pay. ' + (failed[0].detail if failed else 'No checks ran.')
+    elif rep.amount_micro > rep.cap_micro:
+        rep.verdict = HOLD
+        rep.summary = ('The seller checks passed, but %s CCD is over your %s CCD cap. Ask your approver to sign '
+                       'this exact payment.' % (ccd(rep.amount_micro), ccd(rep.cap_micro)))
+    else:
+        rep.verdict = PAY
+        rep.summary = ('Every check passed and %s CCD is within your %s CCD cap. If this deal goes wrong, '
+                       'a real, identifiable person is accountable. This does not prove the seller is honest.'
+                       % (ccd(rep.amount_micro), ccd(rep.cap_micro)))
+    return rep
+
+
+def ccd(micro):
+    s = format(Decimal(int(micro)) / MICRO, 'f')
+    return s.rstrip('0').rstrip('.') if '.' in s else s
+
+
+def render_text(rep):
+    lines = ['Human Yes | seller check on Concordium %s' % rep.network, '']
+    a = rep.agent
+    if a:
+        lines.append('Seller   token %s  %s' % (a.get('token_id_u64', a.get('token_id')), a.get('token_address', '')))
+        lines.append('Card     %s' % a.get('agent_uri', ''))
+        if rep.payee:
+            lines.append('Payee    %s' % rep.payee)
+        lines.append('')
+    for c in rep.checks:
+        mark = 'pass' if c.ok is True else 'FAIL' if c.ok is False else '  ? '
+        lines.append('[%s] %s' % (mark, c.name))
+        lines.append('       %s' % c.detail)
+    lines += ['', '%s' % rep.verdict, rep.summary]
+    if rep.payee:
+        lines.append(EXPLORER.format(network=rep.network, account=rep.payee))
+    return '\n'.join(lines)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description='Check a Concordium seller agent before your agent pays it.')
+    p.add_argument('seller', help='token id, badge token address, or ccd:<network>:<token id>')
+    p.add_argument('--network', default='testnet', choices=NETWORKS)
+    p.add_argument('--amount', default='0', help='payment in CCD, for example 0.25')
+    p.add_argument('--cap', default='1', help='your per-purchase cap in CCD; above it the answer is HOLD')
+    p.add_argument('--json', action='store_true', help='print the report as JSON')
+    a = p.parse_args(argv)
+    try:
+        amount, cap = parse_ccd(a.amount, 'Amount'), parse_ccd(a.cap, 'Cap')
+    except ValueError as exc:
+        p.error(str(exc))
+    rep = check_seller(a.seller, a.network, amount, cap)
+    print(json.dumps(rep.to_json(), indent=2) if a.json else render_text(rep))
+    return EXIT[rep.verdict]
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

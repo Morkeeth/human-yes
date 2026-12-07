@@ -1,0 +1,61 @@
+{
+  "scanned_at": "07 Dec 2026 19:39 UTC",
+  "seed": 20261207,
+  "method": "Random sample of 400 active agents per network; card check by the registry; unknown answers excluded.",
+  "testnet": {
+    "agents": 1983,
+    "active": 1592,
+    "owners": 470,
+    "sampled": 400,
+    "known": 397,
+    "card_valid_in_sample": 183,
+    "card_valid_share": 0.461,
+    "card_valid": 734,
+    "top_failures": [
+      [
+        "badge short form does not match the on-chain token address",
+        71
+      ],
+      [
+        "no agent_uri set on chain",
+        46
+      ],
+      [
+        "card URL did not return HTTP 200",
+        30
+      ],
+      [
+        "card carries no Concordium badge",
+        21
+      ]
+    ]
+  },
+  "mainnet": {
+    "agents": 5838,
+    "active": 5829,
+    "owners": 116,
+    "sampled": 400,
+    "known": 400,
+    "card_valid_in_sample": 264,
+    "card_valid_share": 0.66,
+    "card_valid": 3847,
+    "top_failures": [
+      [
+        "card carries no Concordium badge",
+        45
+      ],
+      [
+        "badge short form does not match the on-chain token address",
+        36
+      ],
+      [
+        "card SHA-256 does not match the on-chain metadata_hash",
+        5
+      ],
+      [
+        "no agent_uri set on chain",
+        3
+      ]
+    ]
+  }
+}
