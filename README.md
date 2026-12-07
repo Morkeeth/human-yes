@@ -25,7 +25,7 @@ python3 check.py <token id or badge address> --network mainnet
 Each check answers four questions from live chain data:
 
 1. Is the seller registered and active in the Agent Registry?
-2. Does its served card match the on-chain hash, owner and contracts, with a valid Concordium badge?
+2. Is the profile card it serves the same one that was registered on chain, with the same owner and a valid Concordium badge?
 3. Did an identity provider verify the owner, with anonymity revokers who can reveal the person under a court order?
 4. Is the account that actually receives the payment (the agent wallet) identity-verified too?
 

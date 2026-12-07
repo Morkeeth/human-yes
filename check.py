@@ -196,7 +196,7 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
         badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']}) or {}
         issues = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
         rep.checks.append(Check('Agent card matches the chain', badge.get('badge_valid') is True,
-                                'The served card matches its on-chain hash, owner and contracts, with a well formed '
+                                'The card it serves is the one registered on chain, with the same owner and contracts, and a well formed '
                                 'Concordium badge.' if badge.get('badge_valid') is True else
                                 'Badge not valid: ' + (issues[0] if issues else 'no details.')))
         owner = agent.get('owner_account')
