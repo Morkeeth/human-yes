@@ -47,17 +47,17 @@ button:active{transform:translateY(1px)}
 dl{margin:0;padding:14px 20px;border-top:1px solid var(--line);display:grid;grid-template-columns:7em 1fr;gap:4px 12px;font-size:14px}
 dt{color:var(--mute)}dd{margin:0;font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
-li{padding:12px 20px 12px 52px;border-top:1px solid var(--line);position:relative}li:first-child{border-top:0}
-li::before{position:absolute;left:20px;top:12px;font:600 12px/1.6 ui-monospace,Menlo,monospace}
-li.ok::before{content:"yes";color:var(--pay)}li.skip::before{content:"n/a";color:var(--mute)}li.skip strong{color:var(--mute)}li.no::before{content:"no";color:var(--no)}
-li strong{display:block;font-weight:600}li span{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
+ol li{padding:12px 20px 12px 64px;border-top:1px solid var(--line);position:relative}ol li:first-child{border-top:0}
+ol li::before{position:absolute;left:20px;top:12px;font:600 12px/1.6 ui-monospace,Menlo,monospace}
+ol li.ok::before{content:"yes";color:var(--pay)}ol li.skip::before{content:"n/a";color:var(--mute)}ol li.skip strong{color:var(--mute)}ol li.no::before{content:"no";color:var(--no)}
+ol li strong{display:block;font-weight:600}ol li span{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
 .next{padding:14px 20px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}.next a{color:var(--ink)}
 section.board{margin-top:44px;border-top:2px solid var(--ink);padding-top:18px}
 h2{font:500 24px/1.2 Georgia,serif;margin:0 0 6px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
 .cell{border:1px solid var(--line);background:#fffdf8;border-radius:6px;padding:14px 16px}
 .cell .n{font:500 34px/1 Georgia,serif}.cell .of{color:var(--mute);font-size:14px;margin-top:6px}
-.why{font-size:14px;color:var(--mute);margin:8px 0 0;padding-left:18px}code{font:13px ui-monospace,Menlo,monospace}
+.why{font-size:14px;color:var(--mute);margin:8px 0 0;padding-left:18px}.why li{margin:2px 0}code{font:13px ui-monospace,Menlo,monospace}
 footer{margin-top:40px;font-size:13px;color:var(--mute)}footer a{color:var(--mute)}
 @media (max-width:560px){form{grid-template-columns:1fr}.grid{grid-template-columns:1fr}dl{grid-template-columns:1fr}dt{margin-top:6px}}
 """
