@@ -5,8 +5,7 @@ Before an agent may pay a seller agent, Human Yes asks three questions:
 2. Is the seller's Concordium Badge valid? (card fetched, hash matches the chain,
    badge fields well formed, owner and contracts match)
 3. Is the seller's owner account backed by an identity provider, with encrypted
-   identity shares its anonymity revokers can open under a court order?
-   (A lower revocation threshold needs fewer revokers, so it never weakens this.)
+   identity shares held by anonymity revokers at a threshold of 2 or more?
 
 If all three hold, the purchase may proceed under the owner's limits, and a
 sealed evidence file is kept. The file holds the registry record, the card hash
@@ -31,7 +30,7 @@ SEND_HELPER = Path(__file__).parent / 'concordium' / 'send.mjs'
 TEST_APPROVER_HELPER = Path(__file__).parent / 'concordium' / 'test_approver.mjs'
 MEMO_MAX = 256
 SELLER = re.compile(r'ccd:testnet:(\d{1,19})')
-MIN_THRESHOLD = 1
+MIN_THRESHOLD = 2
 
 
 class Registry:
@@ -139,7 +138,7 @@ class SellerCheck:
         if first.get('ip_identity') is None:
             v.reasons.append('Owner account has no identity provider.')
         elif type(threshold) is not int or threshold < MIN_THRESHOLD or len(revokers) < threshold:
-            v.reasons.append('Owner identity threshold cannot be met by its anonymity revokers.')
+            v.reasons.append(f'Owner identity threshold is below {MIN_THRESHOLD} of the revokers.')
         v.ok = not v.reasons
         return v
 

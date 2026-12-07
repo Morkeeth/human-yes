@@ -67,7 +67,7 @@ EXAMPLES = [('1391', 'testnet', '0.25', 'a seller that passes'), ('1391', 'testn
 
 PLAIN = {
     'badge short form does not match the on-chain token address': 'The badge names a different agent than the chain does.',
-    'card carries no Concordium badge': 'The card has no Concordium badge.',
+    'The card has no badge and does not match the one registered on chain.': 'The card has no badge and changed after it was registered.',
     'no agent_uri set on chain': 'No card address is set on chain.',
     'card URL did not return HTTP 200': 'The card address does not load.',
     'card SHA-256 does not match the on-chain metadata_hash': 'The card changed after it was registered.',

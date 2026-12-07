@@ -3,7 +3,7 @@
     python3 registry_sample.py --n 400 > data/registry-snapshot.json
 
 Lists every agent in Concordium's Agent Registry on each network, draws a fixed-seed
-random sample of active agents, and runs the registry's own card check on each one.
+random sample of active agents, and runs check.py's card check on each one.
 Two workers with a pause, so it does not load the shared public service. Card checks
 the registry could not answer are counted as unknown, not as failures.
 """
@@ -30,16 +30,19 @@ def list_active(reg, network):
 
 
 def card_result(reg, network, token_id):
+    """Runs the same card rule as check.py. Returns (passed or None when unknown, failure reason)."""
     time.sleep(0.4)
     try:
         agent = reg.call('agent_of', {'network': network, 'token_id': token_id})
-        badge = reg.call('check_badge', {'network': network, 'id': agent['token_address']})
+        c = ck.card_check(reg, network, agent)
     except (ck.Unreachable, KeyError, TypeError):
         return None, ''
-    errors = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
-    if badge.get('badge_valid') is not True and errors and 'RPC' in errors[0]:
+    if c.ok:
+        return True, ''
+    reason = c.detail.replace('Card check failed: ', '')
+    if 'RPC' in reason:
         return None, ''
-    return badge.get('badge_valid') is True, (errors or [''])[0]
+    return False, reason
 
 
 def sample(network, n, seed, reg):
@@ -65,8 +68,8 @@ def main():
     a = p.parse_args()
     reg = ck.Registry()
     out = {'scanned_at': datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC'), 'seed': a.seed,
-           'method': 'Random sample of %d active agents per network; card check by the registry; '
-                     'unknown answers excluded.' % a.n}
+           'method': 'Random sample of %d active agents per network, run through the same card check as '
+                     'a seller check; agents the registry could not answer for are left out.' % a.n}
     for net in ('testnet', 'mainnet'):
         out[net] = sample(net, a.n, a.seed, reg)
     print(json.dumps(out, indent=2))

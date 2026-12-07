@@ -32,6 +32,8 @@ NETWORKS = ('testnet', 'mainnet')
 GRPC_HOSTS = {'testnet': 'grpc.testnet.concordium.com', 'mainnet': 'grpc.mainnet.concordium.software'}
 EXPLORER = 'https://ccdexplorer.io/{network}/account/{account}'
 MICRO = Decimal(1_000_000)
+MIN_REVOKERS = 2
+NO_BADGE = 'no Concordium badge'
 
 PAY, HOLD, REFUSE, UNKNOWN = 'PAY', 'HOLD FOR APPROVAL', 'REFUSE', 'CANNOT VERIFY'
 EXIT = {PAY: 0, REFUSE: 1, HOLD: 2, UNKNOWN: 3}
@@ -149,19 +151,40 @@ class Report:
 
 
 def _identity_check(name, account, network, identity):
-    """Passes when an identity provider stands behind the account and its anonymity revokers can reveal
-    the person. A lower revocation threshold means fewer revokers are needed, so it never weakens this."""
+    """Passes when an identity provider stands behind the account and revealing the person needs at
+    least two anonymity revokers. Concordium documents a minimum of two of three privacy guardians."""
     cred = identity(account, network)
     first = (cred.get('credentials') or [{}])[0]
     revokers = first.get('revokers') or {}
     threshold = first.get('revocation_threshold')
     if first.get('ip_identity') is None:
         return Check(name, False, 'No identity provider stands behind %s.' % account)
-    if type(threshold) is not int or threshold < 1 or len(revokers) < threshold:
-        return Check(name, False, 'Identity provider %s, but its anonymity revokers cannot reveal the person '
-                     '(%s of %d needed).' % (first.get('ip_identity'), threshold, len(revokers)))
-    return Check(name, True, 'Identity provider %s verified a real person. Any %d of %d anonymity revokers can '
+    if type(threshold) is not int or threshold < MIN_REVOKERS or len(revokers) < threshold:
+        return Check(name, False, 'Identity provider %s, but revealing the person needs %s of %d anonymity revokers, '
+                     'below the documented minimum of %d.' % (first.get('ip_identity'), threshold, len(revokers),
+                                                              MIN_REVOKERS))
+    return Check(name, True, 'Identity provider %s verified a real person. %d of %d anonymity revokers together can '
                  'reveal them under a court order.' % (first.get('ip_identity'), threshold, len(revokers)))
+
+
+def card_check(registry, network, agent):
+    """The served card must be the one registered on chain. A badge, when present, must be valid.
+    Concordium says agents built on Concordium do not need a badge, so a card with no badge passes
+    when its bytes still match the on-chain anchor."""
+    name = 'Agent card matches the chain'
+    badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']}) or {}
+    issues = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
+    if badge.get('badge_valid') is True:
+        return Check(name, True, 'The card it serves is the one registered on chain, with the same owner and '
+                     'contracts, and a valid Concordium badge.')
+    if issues and all(NO_BADGE in i for i in issues):
+        anchor = registry.call('verify_agent_card', {'network': network, 'token_id': agent.get('token_id_u64',
+                                                                                              agent.get('token_id'))}) or {}
+        if anchor.get('match') is True:
+            return Check(name, True, 'The card it serves is the one registered on chain. It has no badge, which '
+                         'Concordium says agents built on Concordium do not need.')
+        return Check(name, False, 'The card has no badge and does not match the one registered on chain.')
+    return Check(name, False, 'Card check failed: ' + (issues[0] if issues else 'no details.'))
 
 
 def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000, registry=None, identity=None,
@@ -193,12 +216,7 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
                                 'Active in the Agent Registry.' if status == 'Active' else
                                 'The owner revoked this agent%s.' % (': ' + reason if reason else '')
                                 if status == 'Revoked' else 'Status is %s.' % status))
-        badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']}) or {}
-        issues = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
-        rep.checks.append(Check('Agent card matches the chain', badge.get('badge_valid') is True,
-                                'The card it serves is the one registered on chain, with the same owner and contracts, and a well formed '
-                                'Concordium badge.' if badge.get('badge_valid') is True else
-                                'Badge not valid: ' + (issues[0] if issues else 'no details.')))
+        rep.checks.append(card_check(registry, network, agent))
         owner = agent.get('owner_account')
         wallet = agent.get('agent_wallet')
         rep.payee = wallet or owner

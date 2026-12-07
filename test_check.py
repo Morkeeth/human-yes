@@ -17,8 +17,9 @@ def agent(**kw):
 
 
 class FakeRegistry:
-    def __init__(self, agent_record, badge_valid=True, issues=None, fail=None):
+    def __init__(self, agent_record, badge_valid=True, issues=None, fail=None, anchor_match=None):
         self.agent, self.badge_valid, self.issues, self.fail = agent_record, badge_valid, issues or [], fail
+        self.anchor_match = anchor_match
         self.calls = []
 
     def call(self, tool, args):
@@ -29,6 +30,10 @@ class FakeRegistry:
             return self.agent
         if tool == 'check_badge':
             return {'badge_valid': self.badge_valid, 'issues': self.issues}
+        if tool == 'verify_agent_card':
+            if self.anchor_match is None:
+                raise AssertionError('anchor checked when the badge was not simply missing')
+            return {'match': self.anchor_match}
         raise AssertionError(tool)
 
 
@@ -89,13 +94,28 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(rep.verdict, ck.REFUSE)
         self.assertIn('HTTP 200', rep.summary)
 
-    def test_threshold_one_still_passes(self):
-        # 105 testnet owners have threshold 1 of 3: one revoker can reveal them, which is more revealable.
-        self.assertEqual(self.run_check(identity=person(threshold=1, revokers=3)).verdict, ck.PAY)
+    def test_threshold_below_two_refuses(self):
+        # Concordium documents a minimum of two of three privacy guardians.
+        self.assertEqual(self.run_check(identity=person(threshold=1, revokers=3)).verdict, ck.REFUSE)
 
-    def test_owner_whose_revokers_cannot_reveal_refuses(self):
+    def test_threshold_revokers_cannot_meet_refuses(self):
         self.assertEqual(self.run_check(identity=person(threshold=3, revokers=2)).verdict, ck.REFUSE)
-        self.assertEqual(self.run_check(identity=person(threshold=0, revokers=3)).verdict, ck.REFUSE)
+
+    def test_native_agent_without_badge_passes_when_card_matches_anchor(self):
+        no_badge = [{'severity': 'error', 'message': 'card carries no Concordium badge, neither the A2A extension'}]
+        rep = self.run_check(registry=FakeRegistry(agent(), badge_valid=False, issues=no_badge, anchor_match=True))
+        self.assertEqual(rep.verdict, ck.PAY)
+        self.assertIn('do not need', rep.checks[1].detail)
+
+    def test_no_badge_and_changed_card_refuses(self):
+        no_badge = [{'severity': 'error', 'message': 'card carries no Concordium badge'}]
+        rep = self.run_check(registry=FakeRegistry(agent(), badge_valid=False, issues=no_badge, anchor_match=False))
+        self.assertEqual(rep.verdict, ck.REFUSE)
+
+    def test_wrong_badge_refuses_without_anchor_fallback(self):
+        wrong = [{'severity': 'error', 'message': 'badge short form does not match the on-chain token address'}]
+        rep = self.run_check(registry=FakeRegistry(agent(), badge_valid=False, issues=wrong))
+        self.assertEqual(rep.verdict, ck.REFUSE)
 
     def test_owner_without_identity_provider_refuses(self):
         rep = self.run_check(identity=person(ip=None))
@@ -106,7 +126,7 @@ class Verdicts(unittest.TestCase):
 
         def read(account, network):
             seen.append(account)
-            return person(ip=None if account == WALLET else 0)(account, network)
+            return person(threshold=1 if account == WALLET else 2)(account, network)
         rep = self.run_check(registry=FakeRegistry(agent(agent_wallet=WALLET)), identity=read)
         self.assertEqual(seen, [OWNER, WALLET])
         self.assertEqual(rep.payee, WALLET)
