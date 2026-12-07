@@ -1,5 +1,5 @@
 {
-  "about": "Shared fixture for the page check (check.py) and the payment guard (concordium_trust.py). Built from the recorded testnet reads for seller 1300 (20 Nov 2026) with the badge removed: an active seller, a card with no badge that matches the on-chain anchor, and an owner identity of 2 of 3 anonymity revokers. 0.25 CCD under a 1 CCD cap. Both must allow it.",
+  "about": "Shared fixture for the page check (check.py) and the payment guard (concordium_trust.py). agent_of and credential are the recorded testnet reads for seller 1300 (20 Nov 2026). check_badge is that recorded read with the badge removed. verify_agent_card follows the shape of a live read on 8 Dec 2026, with the fetched hash set equal to the on-chain hash. Together: an active seller, a card with no badge that matches the on-chain anchor, and an owner identity of 2 of 3 anonymity revokers. 0.25 CCD under a 1 CCD cap. Both checks must allow it.",
   "seller": "ccd:testnet:1300",
   "amount_micro_ccd": 250000,
   "cap_micro_ccd": 1000000,
@@ -65,10 +65,15 @@
     }
   },
   "verify_agent_card": {
-    "token_id": 1300,
-    "match": true,
-    "on_chain_sha256": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e",
-    "card_sha256": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e"
+    "network": "testnet",
+    "token_id": "1300",
+    "on_chain_uri": "https://registry-testnet.modernmiracle.org/agents/1300/.well-known/agent-card.json",
+    "on_chain_hash_hex": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e",
+    "fetched": {
+      "http_status": 200,
+      "sha256_hex": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e"
+    },
+    "match": true
   },
   "credential": {
     "read_at": "2026-11-20T22:08:41.799Z",

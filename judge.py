@@ -33,7 +33,7 @@ class RecordedRegistry:
         return copy.deepcopy(self.fixture[tool])
 
 
-def native_seller_case(fixture=None):
+def native_seller_case(fixture=None, buyer=None):
     """Runs one recorded seller through the page check and the payment guard, offline.
 
     The seller is active, its card has no badge but matches the chain, and its owner identity is 2 of 3.
@@ -51,7 +51,8 @@ def native_seller_case(fixture=None):
         return rec
 
     guard = SellerCheck(registry=RecordedRegistry(fx), credentials=lambda account: fx['credential'])
-    record = pay_seller('judge-native-no-badge', fx['seller'], amount, fx['credential']['account'], cap,
+    buyer = buyer or json.loads(RECEIPT.read_text())['buyer']
+    record = pay_seller('judge-native-no-badge', fx['seller'], amount, buyer, cap,
                         check=guard, runner=recorded_dry_run)
     return page, record, calls
 
@@ -199,7 +200,7 @@ def main():
             'Could not confirm a revoked seller refusal: ' + '; '.join(blocked['reasons']))
     print(f'{revoked}  Revoked · 0.25 CCD payment refused', flush=True)
 
-    page, native, native_calls = native_seller_case()
+    page, native, native_calls = native_seller_case(buyer=buyer)
     require(page.verdict == ck.PAY and native['outcome'] == 'simulated' and len(native_calls) == 1,
             'The page check and the payment guard disagree on a seller with no badge: page %s, guard %s (%s)'
             % (page.verdict, native['outcome'], '; '.join(native['reasons'])))

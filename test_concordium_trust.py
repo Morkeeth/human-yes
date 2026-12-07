@@ -149,6 +149,7 @@ class SameRuleTests(unittest.TestCase):
         self.assertEqual(rec['outcome'], 'simulated', rec['reasons'])
         self.assertEqual(len(calls), 1)
         self.assertIs(rec['evidence']['card']['anchor_match'], True)
+        self.assertNotEqual(calls[0][0], calls[0][1])  # the buyer does not pay itself
 
     def test_no_badge_changed_card_refused_by_both(self):
         import check as ck
