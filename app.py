@@ -95,10 +95,13 @@ def board_html(snap):
         s = snap.get(net)
         if not s:
             continue
-        cells.append('<div class="cell"><div class="n">%d%%</div><div class="of">of %s active %s agents have a card '
-                     'that matches the chain. Only %s accounts registered all of them. Sample of %s.</div></div>' % (
-                         round(100 * s['card_valid_share']), fmt(s['active']), escape(net), fmt(s['owners']),
-                         fmt(s['known'])))
+        missing = s.get('sampled', s['known']) - s['known']
+        cells.append('<div class="cell"><div class="n">%d%%</div><div class="of">of a random sample of %s active %s '
+                     'agents have a card that matches the chain. Read it as an estimate for all %s.%s Only %s '
+                     'accounts registered those %s.</div></div>' % (
+                         round(100 * s['card_valid_share']), fmt(s['known']), escape(net), fmt(s['active']),
+                         ' The registry did not answer for %s more.' % fmt(missing) if missing > 0 else '',
+                         fmt(s['owners']), fmt(s['active'])))
         for reason, n in s.get('top_failures', []):
             fails[reason] += n
     reasons = ''.join('<li>%s</li>' % escape(PLAIN.get(r, r)) for r, _ in fails.most_common(3))
