@@ -49,7 +49,7 @@ def sample(network, n, seed, reg):
     with cf.ThreadPoolExecutor(2) as ex:
         results = list(ex.map(lambda a: card_result(reg, network, a['token_id']), picked))
     known = [r for r in results if r[0] is not None]
-    reasons = collections.Counter(r[1].split(' — ')[0][:80] for r in known if not r[0])
+    reasons = collections.Counter(r[1].split(' \u2014 ')[0][:80] for r in known if not r[0])
     owners = len({a['owner_account'] for a in active})
     passed = sum(1 for r in known if r[0])
     return {'agents': total, 'active': len(active), 'owners': owners, 'sampled': len(picked), 'known': len(known),
