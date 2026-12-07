@@ -45,7 +45,7 @@ button:active{transform:translateY(1px)}
 .v-HOLD{border-color:var(--hold)}.v-HOLD b{color:var(--hold)}
 .v-REFUSE{border-color:var(--no)}.v-REFUSE b{color:var(--no)}
 dl{margin:0;padding:14px 20px;border-top:1px solid var(--line);display:grid;grid-template-columns:7em 1fr;gap:4px 12px;font-size:14px}
-dt{color:var(--mute)}dd{margin:0;font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+dt{color:var(--mute)}dd{margin:0;font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}dd a{color:var(--ink)}
 ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 ol li{padding:12px 20px 12px 64px;border-top:1px solid var(--line);position:relative}ol li:first-child{border-top:0}
 ol li::before{position:absolute;left:20px;top:12px;font:600 12px/1.6 ui-monospace,Menlo,monospace}
@@ -59,11 +59,19 @@ h2{font:500 24px/1.2 Georgia,serif;margin:0 0 6px}
 .cell .n{font:500 34px/1 Georgia,serif}.cell .of{color:var(--mute);font-size:14px;margin-top:6px}
 .why{font-size:14px;color:var(--mute);margin:8px 0 0;padding-left:18px}.why li{margin:2px 0}code{font:13px ui-monospace,Menlo,monospace}
 footer{margin-top:40px;font-size:13px;color:var(--mute)}footer a{color:var(--mute)}
-@media (max-width:560px){form{grid-template-columns:1fr}.grid{grid-template-columns:1fr}dl{grid-template-columns:1fr}dt{margin-top:6px}}
+@media (max-width:560px){main{padding-top:20px}h1{margin:10px 0 8px}.lede{font-size:16px}.who{margin-bottom:18px}form{grid-template-columns:1fr;gap:10px;padding-top:14px}.grid{grid-template-columns:1fr}dl{grid-template-columns:1fr}dt{margin-top:6px}}
 """
 
 EXAMPLES = [('1391', 'testnet', '0.25', 'a seller that passes'), ('1391', 'testnet', '1.5', 'over the cap'),
             ('1392', 'testnet', '0.25', 'a revoked seller'), ('0', 'testnet', '0.25', 'a card that does not serve')]
+
+PLAIN = {
+    'badge short form does not match the on-chain token address': 'The badge names a different agent than the chain does.',
+    'card carries no Concordium badge': 'The card has no Concordium badge.',
+    'no agent_uri set on chain': 'No card address is set on chain.',
+    'card URL did not return HTTP 200': 'The card address does not load.',
+    'card SHA-256 does not match the on-chain metadata_hash': 'The card changed after it was registered.',
+}
 
 CLASS = {ck.PAY: 'PAY', ck.HOLD: 'HOLD', ck.REFUSE: 'REFUSE', ck.UNKNOWN: 'Q'}
 
@@ -88,18 +96,18 @@ def board_html(snap):
         if not s:
             continue
         cells.append('<div class="cell"><div class="n">%d%%</div><div class="of">of %s active %s agents have a card '
-                     'that matches the chain. %s owner accounts hold them. Sample of %s.</div></div>' % (
+                     'that matches the chain. Only %s accounts registered all of them. Sample of %s.</div></div>' % (
                          round(100 * s['card_valid_share']), fmt(s['active']), escape(net), fmt(s['owners']),
                          fmt(s['known'])))
         for reason, n in s.get('top_failures', []):
             fails[reason] += n
-    reasons = ''.join('<li>%s</li>' % escape(r) for r, _ in fails.most_common(3))
+    reasons = ''.join('<li>%s</li>' % escape(PLAIN.get(r, r)) for r, _ in fails.most_common(3))
     return ('<section class="board"><h2>The registry today</h2>'
             '<p>Concordium\'s Agent Registry lists every seller an agent could pay. Registration alone does not '
             'mean the seller\'s card is real. Most common card failures:</p>'
             '<ul class="why">%s</ul><div class="grid">%s</div>'
-            '<p class="who">%s From the public Agent Registry, %s. Re-derive with '
-            '<code>python3 registry_sample.py</code>.</p></section>' % (
+            '<p class="who">%s From the public Agent Registry, %s. The repository includes the script that '
+            'repeats this count.</p></section>' % (
                 reasons, ''.join(cells), escape(snap.get('method', '')), escape(snap.get('scanned_at', ''))))
 
 
