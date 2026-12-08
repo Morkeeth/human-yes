@@ -285,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0][:200] for k, v in parse_qs(u.query).items()}
         # Another site may not make this machine run seller checks.
-        if self.headers.get('sec-fetch-site') == 'cross-site' and (u.path.startswith('/api/') or q.get('seller')):
+        if self.headers.get('sec-fetch-site') in ('cross-site', 'same-site') and (u.path.startswith('/api/') or q.get('seller')):
             return self.send(403, json.dumps({'error': 'cross-site request refused'}), 'application/json')
         if u.path == '/api/check':
             if not q.get('seller'):

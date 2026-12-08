@@ -58,7 +58,7 @@
   async function onTestnet() {
     if (!wallet) throw new Error('Connect your wallet first.');
     const chain = String(await wallet.getSelectedChain() || '').toLowerCase();
-    if (!chain.includes(TESTNET.slice(0, 32))) {
+    if (chain !== TESTNET && chain !== 'ccd:' + TESTNET.slice(0, 32)) {
       throw new Error('Your wallet is not on Testnet. Switch it to Testnet, then start again.');
     }
   }
@@ -116,11 +116,14 @@
   async function sendOnce(r, confirmPath, sendFn) {
     if (r.done) throw new Error('This request is already paid. Start a new one.');
     if (!r.sent_tx) {
+      // A wallet call that failed may still have broadcast, so a request gets one send attempt only.
+      if (r.send_attempted) throw new Error('The wallet may already have sent this payment. Check its activity, then start a new request.');
       if (r.expires_at && Date.now() > Date.parse(r.expires_at)) {
         throw new Error('The approval expired. Start again with a new request.');
       }
       await onTestnet();
       say('Confirm the payment in your wallet, from the buyer account.');
+      r.send_attempted = true;
       r.sent_tx = await sendFn();
     }
     say('Sent. Waiting for the chain to finalize it. This usually takes about ten seconds; the page gives up after thirty.');
