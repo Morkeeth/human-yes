@@ -1,0 +1,164 @@
+"""The wallet purchase flow without network: prepare, approve and confirm against recorded sellers."""
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+import concordium_approval as ca
+import concordium_trust as ct
+import wallet_buy as wb
+from test_concordium_trust import BUYER, TEST_APPROVER, gate
+
+NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+SIG = {'0': {'0': 'ab' * 64}}
+
+
+def dry_run(buyer, payee, amount, memo_hex):
+    return {'executed': True, 'sender': buyer, 'receiver': payee, 'amount_micro_ccd': str(amount), 'memo_hex': memo_hex}
+
+
+class FakeChain:
+    """Records what the wallet 'sent' and plays the node's finalized read back."""
+    def __init__(self):
+        self.sent = {}
+
+    def send(self, tx, sender, receiver, amount, memo_hex):
+        self.sent[tx] = {'finalized': True, 'reject': None, 'sender': sender, 'receiver': receiver,
+                         'amount_micro_ccd': str(amount), 'memo_hex': memo_hex}
+
+    def read(self, tx):
+        return self.sent.get(tx, {'finalized': False, 'reject': None})
+
+
+class WalletBuyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.chain = FakeChain()
+        self.signed = []
+
+        def verifier(approver, text, signature):
+            self.signed.append((approver, text))
+            return {'ok': approver == TEST_APPROVER and signature == SIG}
+
+        self.buyer = wb.Buyer(receipts=self.tmp.name, check=gate(), dry_run=dry_run, verifier=verifier,
+                              reader=self.chain.read, clock=lambda: NOW)
+
+    def tearDown(self):
+        self.buyer.store.close()
+        self.tmp.cleanup()
+
+    def test_within_cap_pays_and_confirms_from_the_chain(self):
+        req = self.buyer.prepare('1346', '0.25', '1', BUYER)
+        self.assertEqual(req['decision'], 'PAY')
+        self.assertTrue(req['memo_hex'])
+        self.chain.send('aa' * 32, BUYER, req['payee'], 250000, req['memo_hex'])
+        receipt = self.buyer.confirm(req['request_id'], 'aa' * 32)
+        self.assertTrue(receipt['paid'], receipt['problems'])
+        saved = json.loads((Path(self.tmp.name) / f"{req['request_id']}.json").read_text())
+        self.assertEqual(saved['tx'], 'aa' * 32)
+
+    def test_a_different_amount_or_payee_on_chain_is_not_paid(self):
+        req = self.buyer.prepare('1346', '0.25', '1', BUYER)
+        self.chain.send('bb' * 32, BUYER, req['payee'], 250001, req['memo_hex'])
+        self.assertFalse(self.buyer.confirm(req['request_id'], 'bb' * 32)['paid'])
+        self.chain.send('cc' * 32, BUYER, TEST_APPROVER, 250000, req['memo_hex'])
+        self.assertFalse(self.buyer.confirm(req['request_id'], 'cc' * 32)['paid'])
+
+    def test_a_transfer_from_another_sender_or_memo_is_not_paid(self):
+        req = self.buyer.prepare('1346', '0.25', '1', BUYER)
+        self.chain.send('dd' * 32, TEST_APPROVER, req['payee'], 250000, req['memo_hex'])
+        self.assertFalse(self.buyer.confirm(req['request_id'], 'dd' * 32)['paid'])
+        self.chain.send('ee' * 32, BUYER, req['payee'], 250000, '00')
+        self.assertFalse(self.buyer.confirm(req['request_id'], 'ee' * 32)['paid'])
+
+    def test_unfinalized_transfer_is_not_paid(self):
+        req = self.buyer.prepare('1346', '0.25', '1', BUYER)
+        self.assertFalse(self.buyer.confirm(req['request_id'], 'ff' * 32)['paid'])
+
+    def test_revoked_seller_is_refused_before_any_wallet_prompt(self):
+        req = self.buyer.prepare('11', '0.25', '1', BUYER)
+        self.assertEqual(req['decision'], 'REFUSE')
+        self.assertNotIn('memo_hex', req)
+
+    def test_over_cap_needs_a_named_approver_other_than_the_buyer(self):
+        with self.assertRaises(wb.BuyError):
+            self.buyer.prepare('1346', '1.5', '1', BUYER)
+        with self.assertRaises(wb.BuyError):
+            self.buyer.prepare('1346', '1.5', '1', BUYER, BUYER)
+
+    def test_over_cap_holds_shows_the_payment_and_pays_after_the_approver_signs(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        self.assertEqual(req['decision'], 'HOLD FOR APPROVAL')
+        self.assertNotIn('memo_hex', req)
+        text = req['approval_text']
+        for part in ('Amount: 1.5 CCD on testnet', 'ccd:testnet:1346', req['payee'], BUYER, req['payment_hash']):
+            self.assertIn(part, text)
+        with self.assertRaises(wb.BuyError):
+            self.buyer.confirm(req['request_id'], 'aa' * 32)
+        out = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
+        self.assertEqual(self.signed[-1], (TEST_APPROVER, text))
+        memo = json.loads(bytes.fromhex(out['memo_hex'])[2:])
+        self.assertEqual(memo['approval'], ca.approval_commitment(req['payment_hash'], SIG))
+        self.chain.send('ab' * 32, BUYER, req['payee'], 1500000, out['memo_hex'])
+        receipt = self.buyer.confirm(req['request_id'], 'ab' * 32)
+        self.assertTrue(receipt['paid'], receipt['problems'])
+        self.assertEqual(receipt['approval']['approver'], TEST_APPROVER)
+        self.assertEqual(receipt['approval']['label'], ca.WALLET_APPROVER_LABEL)
+
+    def test_approving_twice_returns_the_same_memo_so_a_rejected_wallet_prompt_can_retry(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        first = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
+        second = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
+        self.assertEqual(first['memo_hex'], second['memo_hex'])
+
+    def test_wrong_signer_or_bad_signature_is_refused(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        self.assertEqual(self.buyer.approve(req['request_id'], BUYER, SIG)['decision'], 'REFUSE')
+        self.assertEqual(self.buyer.approve(req['request_id'], TEST_APPROVER, {'0': {'0': 'cd' * 64}})['decision'], 'REFUSE')
+
+    def test_an_approval_cannot_be_used_for_another_request(self):
+        a = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        b = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        self.assertNotEqual(a['payment_hash'], b['payment_hash'])
+        # The signature verifies only over request a's text, so request b refuses it.
+        self.buyer.verifier = lambda approver, text, sig: {'ok': text == a['approval_text']}
+        self.assertEqual(self.buyer.approve(b['request_id'], TEST_APPROVER, SIG)['decision'], 'REFUSE')
+
+    def test_expired_approval_is_refused(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        self.buyer.clock = lambda: datetime(2026, 12, 8, 12, 11, tzinfo=timezone.utc)
+        self.assertEqual(self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)['decision'], 'REFUSE')
+
+    def test_mainnet_or_bad_inputs_are_refused(self):
+        for args in (('ccd:mainnet:843', '0.25', '1', BUYER), ('1346', '0', '1', BUYER),
+                     ('1346', 'x', '1', BUYER), ('1346', '0.25', '1', 'not-an-account')):
+            with self.assertRaises(wb.BuyError):
+                self.buyer.prepare(*args)
+
+
+class ApprovalTextTests(unittest.TestCase):
+    def test_text_names_every_bound_field_and_changes_with_any_of_them(self):
+        p = ca.build_phone_payment(buyer=BUYER, payee=TEST_APPROVER, seller='ccd:testnet:1391',
+                                   amount_micro_ccd=1_500_000, reason='x', request_id='r1',
+                                   approval_nonce='ab' * 32, expires_at='2099-01-01T00:00:00+00:00')
+        base = ca.approval_text(p)
+        for k, v in (('amount_micro_ccd', '1500001'), ('payee', BUYER), ('request_id', 'r2'), ('approval_nonce', 'cd' * 32)):
+            self.assertNotEqual(base, ca.approval_text({**p, k: v}), k)
+
+
+class PageTests(unittest.TestCase):
+    def test_buy_page_loads_only_same_origin_scripts(self):
+        import app
+        html = app.buy_page()
+        self.assertNotIn('<script>', html)
+        self.assertIn('script-src \'self\'', app.BUY_CSP)
+        script_src = app.BUY_CSP.split('script-src')[1].split(';')[0]
+        self.assertNotIn('unsafe-inline', script_src)
+        self.assertNotIn("'unsafe-eval'", script_src)
+        self.assertIn("default-src 'none'", app.READ_ONLY_CSP)
+        self.assertNotIn('script-src', app.READ_ONLY_CSP)
+
+
+if __name__ == '__main__':
+    unittest.main()

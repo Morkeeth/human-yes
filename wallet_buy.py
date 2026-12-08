@@ -1,0 +1,191 @@
+"""A fresh purchase from the judge's own Concordium wallet, on testnet.
+
+The page never decides. This module runs the same seller check and payment guard as the
+command line, hands the wallet an exact transfer to sign, and then reads the finalized
+transfer back from the chain before it calls the purchase paid.
+
+  prepare: check the seller. Within the cap, dry-run the transfer from the buyer's account
+           and return its memo. Over the cap, return the approval text for the approver.
+  approve: verify the approver's wallet signature over that text, consume it once, and
+           return the memo that commits to the signature.
+  confirm: read the transaction the buyer's wallet sent and compare sender, payee, amount
+           and memo with the prepared request. Write a receipt.
+
+Holds no keys. Requests live in memory; a restart forgets unfinished requests.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import check as ck
+import concordium_approval as ca
+import concordium_trust as ct
+
+ROOT = Path(__file__).parent
+RECEIPTS = ROOT / 'receipts'
+EXPLORER = 'https://ccdexplorer.io/testnet/transaction/'
+ACCOUNT = re.compile(r'^[1-9A-HJ-NP-Za-km-z]{50}$')
+TX = re.compile(r'^[0-9a-f]{64}$')
+APPROVAL_MINUTES = 10
+
+
+class BuyError(ValueError):
+    pass
+
+
+def _seller_id(raw):
+    raw = (raw or '').strip()
+    if raw.isdigit():
+        return f'ccd:testnet:{raw}'
+    if ct.SELLER.fullmatch(raw):
+        return raw
+    raise BuyError('Seller must be a testnet token id, like 1391. Wallet purchases run on testnet only.')
+
+
+def _account(raw, what):
+    raw = (raw or '').strip()
+    if not ACCOUNT.match(raw):
+        raise BuyError(f'{what} must be a Concordium account address.')
+    return raw
+
+
+class Buyer:
+    def __init__(self, receipts=RECEIPTS, check=None, dry_run=None, verifier=None, reader=None, clock=None):
+        self.receipts = Path(receipts)
+        self.check = check or ct.SellerCheck()
+        self.dry_run = dry_run or ct.dry_run_transfer
+        self.verifier = verifier or ct.wallet_signature_ok
+        self.reader = reader or ct.read_wallet_transfer
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.requests = {}
+        self.lock = threading.Lock()
+        self.store = ca.ApprovalStore(str(self.receipts / 'approvals.db'))
+
+    def _get(self, request_id):
+        with self.lock:
+            req = self.requests.get(request_id)
+        if not req:
+            raise BuyError('Unknown request. Start again from the form.')
+        return req
+
+    def prepare(self, seller, amount, cap, buyer, approver=''):
+        seller = _seller_id(seller)
+        try:
+            amount_micro = ck.parse_ccd(str(amount), 'Amount')
+            cap_micro = ck.parse_ccd(str(cap), 'Cap')
+        except ValueError as exc:
+            raise BuyError(str(exc)) from exc
+        if amount_micro <= 0:
+            raise BuyError('Amount must be more than zero.')
+        buyer = _account(buyer, 'Buyer')
+        request_id = 'hy-' + secrets.token_hex(6)
+        base = {'request_id': request_id, 'seller': seller, 'buyer': buyer, 'network': 'testnet',
+                'amount_micro_ccd': str(amount_micro), 'cap_micro_ccd': str(cap_micro)}
+        if amount_micro <= cap_micro:
+            rec = ct.pay_seller(request_id, seller, amount_micro, buyer, cap_micro, check=self.check, runner=self.dry_run)
+            if rec['outcome'] != 'simulated':
+                return {**base, 'decision': 'REFUSE', 'reasons': rec['reasons']}
+            req = {**base, 'decision': 'PAY', 'payee': rec['payment']['payee_expected'],
+                   'memo_hex': rec['payment']['memo_expected_hex'], 'guard': rec, 'approval': None}
+        else:
+            approver = _account(approver, 'Approver')
+            if approver == buyer:
+                raise BuyError('The approver must be a different account from the buyer.')
+            v = self.check.check(seller)
+            if not v.ok:
+                return {**base, 'decision': 'REFUSE', 'reasons': v.reasons}
+            payment = ca.build_phone_payment(
+                buyer=buyer, payee=ct.payee_of(v.agent), seller=seller, amount_micro_ccd=amount_micro,
+                reason='over cap purchase', request_id=request_id,
+                expires_at=(self.clock() + timedelta(minutes=APPROVAL_MINUTES)).replace(microsecond=0).isoformat())
+            req = {**base, 'decision': 'HOLD FOR APPROVAL', 'payee': payment['payee'], 'approver': approver,
+                   'payment': payment, 'payment_hash': ca.payment_hash(payment),
+                   'approval_text': ca.approval_text(payment), 'memo_hex': None, 'approval': None}
+        with self.lock:
+            self.requests[request_id] = req
+        return self.public(req)
+
+    def approve(self, request_id, approver, signature):
+        req = self._get(request_id)
+        if req['decision'] != 'HOLD FOR APPROVAL':
+            raise BuyError('This request does not need approval.')
+        if req['memo_hex']:
+            return self.public(req)  # already approved; the buyer can retry the send
+        if not isinstance(signature, dict):
+            raise BuyError('The wallet returned no signature.')
+        approval = {'method': 'wallet_approver', 'store': self.store, 'allowed_approver': req['approver'],
+                    'signature_verifier': self.verifier,
+                    'payment': {'approval_nonce': req['payment']['approval_nonce'],
+                                'expires_at': req['payment']['expires_at']},
+                    'presentation': {'approver': approver, 'signature': signature,
+                                     'payment_hash': req['payment_hash']}}
+        rec = ct.pay_seller(request_id, req['seller'], int(req['amount_micro_ccd']), req['buyer'],
+                            int(req['cap_micro_ccd']), check=self.check, runner=self.dry_run,
+                            approval=approval, clock=self.clock())
+        if rec['outcome'] != 'simulated':
+            req['last_refusal'] = rec['reasons']
+            return {**self.public(req), 'decision': 'REFUSE', 'reasons': rec['reasons']}
+        if rec['payment']['payee_expected'] != req['payee']:
+            raise BuyError('The seller changed its payee after the approval text was shown. Start again.')
+        req.update(memo_hex=rec['payment']['memo_expected_hex'], guard=rec,
+                   approval={'approver': approver, 'signature': signature, 'payment_hash': req['payment_hash'],
+                             'commitment': ca.approval_commitment(req['payment_hash'], signature),
+                             'label': ca.WALLET_APPROVER_LABEL})
+        return self.public(req)
+
+    def confirm(self, request_id, tx_hash):
+        req = self._get(request_id)
+        if not req['memo_hex']:
+            raise BuyError('Nothing to confirm yet: the payment is not ready to send.')
+        tx_hash = (tx_hash or '').strip().lower()
+        if not TX.match(tx_hash):
+            raise BuyError('Transaction hash must be 64 hex characters.')
+        if req.get('receipt'):
+            if req['receipt']['tx'] == tx_hash:
+                return req['receipt']
+            raise BuyError('This request is already paid by another transaction.')
+        res = self.reader(tx_hash)
+        problems = []
+        if not res.get('finalized'):
+            problems.append('The transfer is not finalized yet.')
+        if res.get('reject'):
+            problems.append('Chain rejected the transfer: ' + str(res['reject'])[:200])
+        for field_, want in (('sender', req['buyer']), ('receiver', req['payee']),
+                             ('amount_micro_ccd', req['amount_micro_ccd']), ('memo_hex', req['memo_hex'])):
+            if res.get('finalized') and not res.get('reject') and res.get(field_) != want:
+                problems.append(f'Chain reports a different {field_} than this request.')
+        paid = not problems
+        receipt = {
+            'format': 'humanyes.wallet.purchase/1', 'network': 'testnet', 'paid': paid,
+            'request_id': request_id, 'seller': req['seller'], 'buyer': req['buyer'], 'payee': req['payee'],
+            'amount_micro_ccd': req['amount_micro_ccd'], 'cap_micro_ccd': req['cap_micro_ccd'],
+            'decision': req['decision'], 'memo_hex': req['memo_hex'], 'tx': tx_hash,
+            'explorer': EXPLORER + tx_hash, 'chain': res, 'problems': problems,
+            'evidence_seal': (req['guard'].get('evidence') or {}).get('seal_sha256'),
+            'confirmed_at': self.clock().isoformat(),
+        }
+        if req['approval']:
+            receipt['approval'] = {**req['approval'], 'approval_text': req['approval_text'],
+                                   'payment': {k: req['payment'][k] for k in ca.HASH_FIELDS}}
+        if paid:
+            self.receipts.mkdir(parents=True, exist_ok=True)
+            path = self.receipts / f'{request_id}.json'
+            path.write_text(json.dumps(receipt, indent=2) + '\n')
+            receipt['saved_to'] = str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+            req['receipt'] = receipt
+        return receipt
+
+    @staticmethod
+    def public(req):
+        keys = ('request_id', 'decision', 'seller', 'buyer', 'payee', 'amount_micro_ccd', 'cap_micro_ccd',
+                'memo_hex', 'approver', 'approval_text', 'payment_hash')
+        out = {k: req[k] for k in keys if req.get(k) is not None}
+        out['reasons'] = req.get('reasons', [])
+        if req.get('approval'):
+            out['approved_by'] = req['approval']['approver']
+        return out

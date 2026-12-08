@@ -2,23 +2,37 @@
 
     python3 app.py            then open http://127.0.0.1:8402
 
-Read only. No wallet, no keys, no scripts in the page. Every registry string is
-escaped, and the page never loads a seller's card URL itself.
+The check page is read only, with no scripts. The /buy page connects the visitor's own
+Concordium wallet on testnet: the server prepares and verifies each payment, and the
+wallet signs it. The server holds no keys. Every registry string is escaped, and the
+page never loads a seller's card URL itself.
 """
 import collections
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import check as ck
+import wallet_buy as wb
 
 ROOT = Path(__file__).parent
 SNAPSHOT = ROOT / 'data' / 'registry-snapshot.json'
 PORT = int(os.environ.get('PORT', '8402'))
 REPO = 'https://github.com/Morkeeth/human-yes'
+VENDOR = {
+    '/vendor/concordium.web.min.js': ROOT / 'concordium' / 'node_modules' / '@concordium' / 'web-sdk' / 'lib' / 'min' / 'concordium.web.min.js',
+    '/vendor/concordiumHelpers.min.js': ROOT / 'concordium' / 'node_modules' / '@concordium' / 'browser-wallet-api-helpers' / 'lib' / 'concordiumHelpers.min.js',
+    '/static/buy.js': ROOT / 'static' / 'buy.js',
+}
+READ_ONLY_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"
+# The wallet extension injects its own script, so extension origins are allowed. The SDK compiles
+# WebAssembly, hence wasm-unsafe-eval. No inline script or JavaScript eval runs.
+BUY_CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval' chrome-extension: moz-extension:; connect-src 'self'; "
+           "style-src 'unsafe-inline'; form-action 'self'")
 
 CSS = """
 :root{--paper:#f4f1ea;--ink:#191714;--mute:#6b655c;--line:#d8d2c6;--pay:#1f5c3a;--hold:#8a5a00;--no:#9b1c1c;--q:#4a4a4a}
@@ -166,9 +180,70 @@ def page(q, rep=None):
             '<p class="hint">Try %s.</p></form>%s%s'
             '<footer>Read only: no wallet, no keys, nothing is sent. Data comes from Concordium\'s Agent Registry '
             'and public nodes at the moment you check. A pass means an accountable person stands behind the seller; '
-            'it does not prove the seller is honest. <a href="%s">Code and command line</a>.</footer>'
+            'it does not prove the seller is honest. <a href="/buy">Buy from your own testnet wallet</a> · '
+            '<a href="%s">Code and command line</a>.</footer>'
             '</main></body></html>') % (CSS, escape(seller), opts, escape(amount), escape(cap), ex,
                                         result_html(rep) if rep else '', board_html(snapshot()), REPO)
+
+
+BUY_CSS = """
+.steps{margin:0 0 22px;padding-left:20px;color:var(--q)}.steps li{margin:4px 0;padding:0;border:0;display:list-item}
+.row{grid-column:1/-1}.connect{margin-bottom:12px}
+.accounts{font:13px ui-monospace,Menlo,monospace;color:var(--mute);word-break:break-all;margin:0 0 18px}
+.status{margin:22px 0 0;padding:14px 16px;border-left:3px solid var(--line);background:#fffdf8}
+.status.good{border-color:var(--pay)}.status.bad{border-color:var(--no)}
+.approve{margin-top:22px;border:1px solid var(--line);background:#fffdf8;border-radius:6px;padding:16px}
+.approve pre,.receipt pre{white-space:pre-wrap;word-break:break-all;font:13px/1.5 ui-monospace,Menlo,monospace;margin:10px 0 14px}
+.receipt{margin-top:22px}.receipt a{color:var(--ink);font-weight:600}
+.decision{font:600 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--mute)}
+"""
+
+
+def buy_page():
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Human Yes · buy from your own wallet</title><style>%s%s</style>'
+            '<script src="/vendor/concordium.web.min.js"></script>'
+            '<script src="/vendor/concordiumHelpers.min.js"></script>'
+            '<script src="/static/buy.js"></script></head><body><main>'
+            '<div class="brand">Human Yes · testnet</div>'
+            '<h1>Buy from an agent with your own wallet.</h1>'
+            '<p class="lede">Your wallet pays a seller agent in test CCD. Human Yes checks the seller first. '
+            'Above your cap, a second account you name must sign that exact payment before it can be sent.</p>'
+            '<ol class="steps"><li>Concordium Wallet for Web on Testnet, with two funded accounts: a buyer and an approver.</li>'
+            '<li>Connect both accounts to this page.</li>'
+            '<li>Buy within your cap, then buy above it and approve.</li></ol>'
+            '<button id="connect" class="connect" type="button">Connect wallet</button>'
+            '<p id="accounts" class="accounts"></p>'
+            '<form id="buy-form" hidden>'
+            '<div class="row"><label for="seller">Seller agent on testnet: token id</label>'
+            '<input id="seller" value="1391" autocomplete="off" required></div>'
+            '<div class="money"><div><label for="amount">Payment, CCD</label><input id="amount" value="0.25" inputmode="decimal"></div>'
+            '<div><label for="cap">Your cap, CCD</label><input id="cap" value="1" inputmode="decimal"></div></div>'
+            '<div class="row"><label for="buyer">Buyer account (pays)</label><input id="buyer" autocomplete="off" required></div>'
+            '<div class="row"><label for="approver">Approver account (signs above the cap)</label><input id="approver" autocomplete="off"></div>'
+            '<button type="submit">Check seller and buy</button></form>'
+            '<p id="status" class="status">Connect your wallet to start.</p>'
+            '<div id="approve-box" class="approve" hidden><div class="decision">HOLD FOR APPROVAL</div>'
+            '<p>Approver <code id="approver-name"></code> must sign this text in the wallet:</p>'
+            '<pre id="approval-text"></pre><button id="approve" type="button">Sign as approver, then send</button></div>'
+            '<div id="receipt" class="receipt" hidden><div class="decision" id="decision"></div>'
+            '<p><a id="receipt-link" target="_blank" rel="noopener noreferrer"></a></p>'
+            '<details><summary>Receipt, also saved in receipts/</summary><pre id="receipt-json"></pre></details></div>'
+            '<footer>Testnet only. This page holds no keys: your wallet signs, and the server reads the result back from the chain '
+            'before it calls a purchase paid. The cap is enforced by this buyer application, not by the chain. '
+            '<a href="/">Check a seller without a wallet</a> · <a href="%s">Code</a>.</footer>'
+            '</main></body></html>') % (CSS, BUY_CSS, REPO)
+
+
+BUYER = None
+
+
+def buyer():
+    global BUYER
+    if BUYER is None:
+        BUYER = wb.Buyer()
+    return BUYER
 
 
 def run(q):
@@ -182,12 +257,12 @@ def run(q):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype):
-        data = body.encode()
+    def send(self, code, body, ctype, csp=READ_ONLY_CSP):
+        data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header('content-type', ctype)
         self.send_header('content-length', str(len(data)))
-        self.send_header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+        self.send_header('content-security-policy', csp)
         self.send_header('x-content-type-options', 'nosniff')
         self.send_header('referrer-policy', 'no-referrer')
         self.end_headers()
@@ -200,10 +275,46 @@ class Handler(BaseHTTPRequestHandler):
             if not q.get('seller'):
                 return self.send(400, json.dumps({'error': 'seller is required'}), 'application/json')
             return self.send(200, json.dumps(run(q).to_json(), indent=2), 'application/json')
+        if u.path == '/buy':
+            return self.send(200, buy_page(), 'text/html; charset=utf-8', BUY_CSP)
+        if u.path in VENDOR:
+            path = VENDOR[u.path]
+            if not path.exists():
+                return self.send(404, 'Run (cd concordium && npm ci) first.', 'text/plain; charset=utf-8')
+            return self.send(200, path.read_bytes(), 'text/javascript; charset=utf-8')
         if u.path != '/':
             return self.send(404, 'Not found', 'text/plain; charset=utf-8')
         rep = run(q) if q.get('seller') else None
         self.send(200, page(q, rep), 'text/html; charset=utf-8')
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        steps = {'/api/buy/prepare': 'prepare', '/api/buy/approve': 'approve', '/api/buy/confirm': 'confirm'}
+        if u.path not in steps:
+            return self.send(404, json.dumps({'error': 'not found'}), 'application/json')
+        if self.headers.get('origin') not in (None, 'http://127.0.0.1:%d' % PORT, 'http://localhost:%d' % PORT):
+            return self.send(403, json.dumps({'error': 'cross-site request refused'}), 'application/json')
+        try:
+            n = int(self.headers.get('content-length') or 0)
+            if n > 20000:
+                raise wb.BuyError('Request too large.')
+            body = json.loads(self.rfile.read(n) or b'{}')
+            if not isinstance(body, dict):
+                raise wb.BuyError('Expected a JSON object.')
+            b = buyer()
+            if steps[u.path] == 'prepare':
+                out = b.prepare(body.get('seller'), body.get('amount'), body.get('cap'), body.get('buyer'),
+                                body.get('approver') or '')
+            elif steps[u.path] == 'approve':
+                out = b.approve(body.get('request_id'), body.get('approver'), body.get('signature'))
+            else:
+                out = b.confirm(body.get('request_id'), body.get('tx_hash'))
+        except wb.BuyError as exc:
+            return self.send(400, json.dumps({'error': str(exc)}), 'application/json')
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            return self.send(502, json.dumps({'error': 'Chain or registry did not answer: ' + type(exc).__name__}),
+                             'application/json')
+        return self.send(200, json.dumps(out, indent=2), 'application/json')
 
     def log_message(self, fmt_, *args):
         pass
@@ -211,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
-    print('Human Yes: open http://127.0.0.1:%d' % PORT, flush=True)
+    print('Human Yes: open http://127.0.0.1:%d to check a seller, or http://127.0.0.1:%d/buy to buy from your own '
+          'testnet wallet' % (PORT, PORT), flush=True)
     srv.serve_forever()
 
 

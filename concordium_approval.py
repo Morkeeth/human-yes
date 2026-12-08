@@ -431,3 +431,55 @@ def verify_test_approval(payment, approval, store, signature_verifier, now, allo
         return {'ok': False, 'reason': 'replay'}
 
     return {'ok': True, 'reason': 'ok', 'label': TEST_APPROVER_LABEL}
+
+
+WALLET_APPROVER_LABEL = 'WALLET APPROVER: signed in a Concordium wallet by the account the buyer named'
+
+
+def _ccd_text(micro):
+    micro = int(micro)
+    whole, frac = divmod(micro, 1_000_000)
+    return f'{whole}.{frac:06d}'.rstrip('0').rstrip('.')
+
+
+def approval_text(payment):
+    """The exact text the approver's wallet shows and signs. It names every bound field and the payment hash."""
+    return '\n'.join([
+        'Human Yes: approve one agent payment',
+        f'Amount: {_ccd_text(payment["amount_micro_ccd"])} {payment["token"]} on {payment["network"]}',
+        f'Seller agent: {payment["seller"]}',
+        f'Paid to account: {payment["payee"]}',
+        f'From buyer account: {payment["buyer"]}',
+        f'Request: {payment["request_id"]}',
+        f'Expires: {payment["expires_at"]}',
+        f'Payment hash: {payment_hash(payment)}',
+    ])
+
+
+def verify_wallet_approval(payment, approval, store, signature_verifier, now, allowed_approver):
+    """Verify a wallet signMessage signature over approval_text(payment) by the approver the buyer named.
+
+    signature_verifier(approver, text, signature) must check the signature against the approver's keys on chain.
+    """
+    signature = approval.get('signature') if approval else None
+    approver = approval.get('approver') if approval else None
+    if not signature or not approver or not approval.get('payment_hash'):
+        return {'ok': False, 'reason': 'missing_signature'}
+    if approver != allowed_approver:
+        return {'ok': False, 'reason': 'wrong_approver'}
+    if approver == payment.get('buyer'):
+        return {'ok': False, 'reason': 'buyer_is_approver'}
+    want = payment_hash(payment)
+    if approval['payment_hash'] != want:
+        return {'ok': False, 'reason': 'wrong_payment'}
+    try:
+        verified = signature_verifier(approver, approval_text(payment), signature)
+    except (OSError, ValueError, TypeError):
+        return {'ok': False, 'reason': 'signature_failed'}
+    if not verified.get('ok'):
+        return {'ok': False, 'reason': 'signature_failed'}
+    if _parse_time(now) > _parse_time(payment['expires_at']):
+        return {'ok': False, 'reason': 'expired'}
+    if not store.try_consume(test_approval_consume_key(approval), want):
+        return {'ok': False, 'reason': 'replay'}
+    return {'ok': True, 'reason': 'ok', 'label': WALLET_APPROVER_LABEL}

@@ -227,6 +227,34 @@ def test_approver_signature_ok(approver, payment_hash_hex, signature):
         return {'ok': False}
 
 
+WALLET_HELPER = Path(__file__).parent / 'concordium' / 'wallet_tx.mjs'
+
+
+def wallet_signature_ok(approver, text, signature):
+    """Checks a wallet signMessage signature over text against the approver's keys on testnet."""
+    import tempfile
+    try:
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+            f.write(text)
+        out = subprocess.run(['node', str(WALLET_HELPER), 'verify', approver, f.name, json.dumps(signature)],
+                             capture_output=True, text=True, timeout=60, check=True)
+        return {'ok': json.loads(out.stdout).get('ok') is True}
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return {'ok': False}
+    finally:
+        try:
+            os.unlink(f.name)
+        except (NameError, OSError):
+            pass
+
+
+def read_wallet_transfer(tx_hash):
+    """Waits for a transfer a wallet sent and returns only the fields the chain recorded."""
+    out = subprocess.run(['node', str(WALLET_HELPER), 'read', tx_hash], capture_output=True, text=True,
+                         timeout=150, check=True)
+    return json.loads(out.stdout)
+
+
 def _memo_request(memo_hex):
     """The request id inside a memo written by pay_seller, or None."""
     try:
@@ -258,15 +286,17 @@ def pay_seller(request_id, seller, amount_micro_ccd, buyer, cap_micro_ccd, check
     The memo carries the request, the seller agent and the evidence seal, so the payment on chain
     points at the exact evidence the buyer relied on. Without signed_runner the transfer is a node
     dry run and nothing is submitted. With signed_runner, paid is true only when the chain's own
-    record matches this sender, receiver, amount and memo. Over the cap it also needs a real wallet proof or the labelled test approver.
+    record matches this sender, receiver, amount and memo. Over the cap it also needs a wallet approval from the named approver, a real wallet proof or the labelled test approver.
     """
     from concordium_approval import (
         FORMAT as APPROVAL_FORMAT,
         TEST_APPROVER_LABEL,
+        WALLET_APPROVER_LABEL,
         approval_commitment,
         payment_hash as approval_payment_hash,
         verify_approval,
         verify_test_approval,
+        verify_wallet_approval,
     )
 
     runner = runner or dry_run_transfer
@@ -301,7 +331,7 @@ def pay_seller(request_id, seller, amount_micro_ccd, buyer, cap_micro_ccd, check
     memo_hex = memo.hex()
     if over_cap:
         method = approval.get('method')
-        if method not in ('challenge', 'test_approver'):
+        if method not in ('challenge', 'test_approver', 'wallet_approver'):
             rec['reasons'].append('Only the payment-hash binding can release a payment.')
             return _sealed(rec)
         bound = approval.get('payment') or {}
@@ -336,7 +366,8 @@ def pay_seller(request_id, seller, amount_micro_ccd, buyer, cap_micro_ccd, check
                 return _sealed(rec)
         else:
             # The time comes from this process, never from the approval bundle.
-            verdict = verify_test_approval(
+            wallet = method == 'wallet_approver'
+            verdict = (verify_wallet_approval if wallet else verify_test_approval)(
                 payment,
                 approval.get('presentation') or {},
                 approval['store'],
@@ -348,8 +379,8 @@ def pay_seller(request_id, seller, amount_micro_ccd, buyer, cap_micro_ccd, check
                 rec['reasons'].append(verdict.get('reason') or 'approval refused')
                 rec['outcome'] = 'refused'
                 return _sealed(rec)
-            rec['approval_layer'] = 'test_approver'
-            rec['approval_label'] = TEST_APPROVER_LABEL
+            rec['approval_layer'] = method
+            rec['approval_label'] = WALLET_APPROVER_LABEL if wallet else TEST_APPROVER_LABEL
             pres = approval.get('presentation') or {}
             ph = approval_payment_hash(payment)
             commitment = approval_commitment(ph, pres['signature'])
