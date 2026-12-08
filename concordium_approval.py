@@ -169,10 +169,11 @@ def _field_mismatch_reason(original, payment):
 class ApprovalStore:
     """Durable approval state: consumed proofs, recorded payments, server nonces, records."""
 
-    def __init__(self, path):
+    def __init__(self, path, check_same_thread=True):
         self.path = str(path)
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.path, isolation_level=None)
+        # A threaded server passes check_same_thread=False and serializes calls itself.
+        self._conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=check_same_thread)
         self._conn.execute('PRAGMA journal_mode=WAL')
         self._conn.execute(
             'CREATE TABLE IF NOT EXISTS consumed_proofs ('

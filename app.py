@@ -238,7 +238,7 @@ def buy_page():
             '<p><a id="receipt-link" target="_blank" rel="noopener noreferrer"></a></p>'
             '<details><summary>Receipt, also saved in receipts/</summary><pre id="receipt-json"></pre></details></div>'
             '<footer>Testnet only. This page holds no keys: your wallet signs, and the server reads the result back from the chain '
-            'before it calls a purchase paid. The cap is enforced by this buyer application, not by the chain. '
+            'before it calls a purchase paid. Without a vault, this buyer application enforces the cap; with a vault, the chain does. '
             '<a href="/">Check a seller without a wallet</a> · <a href="%s">Code</a>.</footer>'
             '</main></body></html>') % (CSS, BUY_CSS, REPO)
 

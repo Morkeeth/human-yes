@@ -112,6 +112,22 @@ class WalletBuyTests(unittest.TestCase):
         second = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
         self.assertEqual(first['memo_hex'], second['memo_hex'])
 
+    def test_approval_works_from_another_server_thread(self):
+        import threading
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        out = {}
+
+        def run():
+            try:
+                out['r'] = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
+            except Exception as exc:  # noqa: BLE001 - the test reports any failure
+                out['r'] = exc
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        self.assertIsInstance(out['r'], dict, out['r'])
+        self.assertTrue(out['r'].get('memo_hex'))
+
     def test_wrong_signer_or_bad_signature_is_refused(self):
         req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
         out = self.buyer.approve(req['request_id'], BUYER, SIG)

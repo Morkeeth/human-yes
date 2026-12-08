@@ -70,7 +70,7 @@ REASONS = {
     'wrong_payment': 'The signature covers a different payment.',
     'signature_failed': "The signature does not match the approver's keys on chain.",
     'expired': 'The approval expired. Start again.',
-    'replay': 'This approval was already used.',
+    'replay': 'This approval was already used. Start again with a new request.',
 }
 
 
@@ -103,7 +103,9 @@ class Buyer:
         self.vault = vault or vault_node
         self.requests = {}
         self.lock = threading.Lock()
-        self.store = ca.ApprovalStore(str(self.receipts / 'approvals.db'))
+        # One connection shared by the server's request threads; approve_lock serializes its use.
+        self.store = ca.ApprovalStore(str(self.receipts / 'approvals.db'), check_same_thread=False)
+        self.approve_lock = threading.Lock()
 
     def _get(self, request_id):
         with self.lock:
@@ -163,9 +165,15 @@ class Buyer:
                                 'expires_at': req['payment']['expires_at']},
                     'presentation': {'approver': approver, 'signature': signature,
                                      'payment_hash': req['payment_hash']}}
-        rec = ct.pay_seller(request_id, req['seller'], int(req['amount_micro_ccd']), req['buyer'],
-                            int(req['cap_micro_ccd']), check=self.check, runner=self.dry_run,
-                            approval=approval, clock=self.clock())
+        with self.approve_lock:
+            if req['memo_hex']:
+                return self.public(req)
+            rec = ct.pay_seller(request_id, req['seller'], int(req['amount_micro_ccd']), req['buyer'],
+                                int(req['cap_micro_ccd']), check=self.check, runner=self.dry_run,
+                                approval=approval, clock=self.clock())
+            return self._approved(req, rec, approver, signature)
+
+    def _approved(self, req, rec, approver, signature):
         if rec['outcome'] != 'simulated':
             reasons = [REASONS.get(r, r) for r in rec['reasons']]
             req['last_refusal'] = reasons

@@ -19,7 +19,7 @@ python3 app.py          # then open http://127.0.0.1:8402/buy (PORT=8500 python3
 
 4. Optional, to have the chain enforce the cap: press **Create a vault from the buyer account**. Your wallet creates your own instance of the [vault contract](contract/src/lib.rs) with a deposit, your cap and your approver. Buy again. Money now leaves only through the vault: up to the cap per payment, and above it only after the approver sends its own `approve` transaction for that exact payee, amount and reference. An unapproved payment above the cap is [rejected by the chain](https://ccdexplorer.io/testnet/transaction/f55a2c896c2b066e8bc31fb69c6649f626777782d22d02a307a6db2a88e47b7f). Contract calls cost test CCD in fees, about 14 CCD each, so fund both accounts.
 
-The page holds no keys. Your wallet signs, and nothing counts as paid until the chain's own record matches the sender, payee, amount and memo. Each purchase saves a receipt in `receipts/`. A different approver account, a changed amount or payee, an expired approval or a reused approval is refused. Any testnet seller id works in the seller field.
+The page holds no keys. Your wallet signs, and nothing counts as paid until the chain's own record matches the sender, payee, amount and memo. Each purchase saves a receipt in `receipts/`. A different approver account, a changed amount or payee, an expired approval or a reused approval is refused. In vault mode the contract checks the approver, payee, amount and one-time reference; a vault approval has no expiry. Any testnet seller id works in the seller field.
 
 ## Check any seller before your agent pays it
 
