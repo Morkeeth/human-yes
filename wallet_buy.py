@@ -96,6 +96,7 @@ class Buyer:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.vault = vault or vault_node
         self.requests = {}
+        self.claims = {}
         self.lock = threading.Lock()
         # One connection shared by the server's request threads; approve_lock serializes its use.
         self.store = ca.ApprovalStore(str(self.receipts / 'approvals.db'), check_same_thread=False)
@@ -181,6 +182,15 @@ class Buyer:
         return self.public(req)
 
     def confirm(self, request_id, tx_hash):
+        # One confirmation per request at a time, so two transfers cannot both be counted for one approval.
+        with self._claim(request_id):
+            return self._confirm(request_id, tx_hash)
+
+    def _claim(self, request_id):
+        with self.lock:
+            return self.claims.setdefault(request_id, threading.Lock())
+
+    def _confirm(self, request_id, tx_hash):
         req = self._get(request_id)
         if not req['memo_hex']:
             raise BuyError('Nothing to confirm yet: the payment is not ready to send.')
@@ -303,6 +313,10 @@ class Buyer:
         return self.public(req)
 
     def confirm_vault(self, request_id, tx_hash):
+        with self._claim(request_id):
+            return self._confirm_vault(request_id, tx_hash)
+
+    def _confirm_vault(self, request_id, tx_hash):
         req = self._get(request_id)
         if req.get('mode') != 'vault' or req['decision'] not in ('PAY', 'HOLD FOR APPROVAL'):
             raise BuyError('This request is not a vault payment.')
@@ -359,7 +373,13 @@ class Buyer:
     def public(req):
         keys = ('request_id', 'decision', 'seller', 'buyer', 'payee', 'amount_micro_ccd', 'cap_micro_ccd',
                 'memo_hex', 'approver', 'approval_text', 'payment_hash', 'mode', 'vault', 'params')
+        if req.get('payment') and req.get('mode') != 'vault':
+            out_expires = req['payment']['expires_at']
+        else:
+            out_expires = None
         out = {k: req[k] for k in keys if req.get(k) is not None}
+        if out_expires:
+            out['expires_at'] = out_expires
         out['reasons'] = req.get('reasons', [])
         if req.get('approval'):
             out['approved_by'] = req['approval']['approver']

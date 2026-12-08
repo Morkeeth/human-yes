@@ -116,6 +116,9 @@
   async function sendOnce(r, confirmPath, sendFn) {
     if (r.done) throw new Error('This request is already paid. Start a new one.');
     if (!r.sent_tx) {
+      if (r.expires_at && Date.now() > Date.parse(r.expires_at)) {
+        throw new Error('The approval expired. Start again with a new request.');
+      }
       await onTestnet();
       say('Confirm the payment in your wallet, from the buyer account.');
       r.sent_tx = await sendFn();

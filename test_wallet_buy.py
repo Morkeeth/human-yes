@@ -142,6 +142,30 @@ class WalletBuyTests(unittest.TestCase):
             with self.assertRaises(wb.BuyError, msg=bad):
                 self.buyer.approve(req['request_id'], TEST_APPROVER, bad)
 
+    def test_two_concurrent_confirmations_count_only_one_transfer(self):
+        import threading
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        out = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
+        for tx in ('a1' * 32, 'a2' * 32):
+            self.chain.send(tx, BUYER, req['payee'], 1500000, out['memo_hex'])
+        results = []
+
+        def run(tx):
+            try:
+                results.append(self.buyer.confirm(req['request_id'], tx)['paid'])
+            except wb.BuyError:
+                results.append('refused')
+        ts = [threading.Thread(target=run, args=(tx,)) for tx in ('a1' * 32, 'a2' * 32)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(sorted(map(str, results)), ['True', 'refused'])
+
+    def test_approval_expiry_is_given_to_the_page(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        self.assertEqual(req['expires_at'], '2026-12-08T12:10:00+00:00')
+
     def test_approving_twice_returns_the_same_memo_so_a_rejected_wallet_prompt_can_retry(self):
         req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
         first = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
