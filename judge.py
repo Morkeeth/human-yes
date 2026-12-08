@@ -20,6 +20,7 @@ RECEIPT = ROOT / 'proof' / 'live-run.json'
 APPROVAL_RECEIPT = ROOT / 'proof' / 'approval-run.json'
 FIXTURES = ROOT / 'tests_fixtures' / 'concordium'
 NATIVE_FIXTURE = FIXTURES / 'native_no_badge_1300.json'
+SPLIT_FIXTURE = FIXTURES / 'owner_payee_split_1300.json'
 
 
 class RecordedRegistry:
@@ -36,12 +37,19 @@ class RecordedRegistry:
 def native_seller_case(fixture=None, buyer=None):
     """Runs one recorded seller through the page check and the payment guard, offline.
 
-    The seller is active, its card has no badge but matches the chain, and its owner identity is 2 of 3.
-    Returns the page report, the payment record and the dry-run calls the guard made."""
+    By default the seller is active, its card has no badge but matches the chain, and its owner identity
+    is 2 of 3. Identity reads are answered per account from fx['credentials']; an account with no recorded
+    read stops the run. Returns the page report, the payment record and the dry-run calls the guard made."""
     fx = fixture or json.loads(NATIVE_FIXTURE.read_text())
     amount, cap = fx['amount_micro_ccd'], fx['cap_micro_ccd']
+
+    def read(account):
+        if account not in fx['credentials']:
+            raise AssertionError('no recorded identity read for ' + str(account))
+        return copy.deepcopy(fx['credentials'][account])
+
     page = ck.check_seller(fx['seller'], 'testnet', amount, cap, registry=RecordedRegistry(fx),
-                           identity=lambda account, network: fx['credential'])
+                           identity=lambda account, network: read(account))
     calls = []
 
     def recorded_dry_run(buyer, payee, micro, memo_hex):
@@ -50,7 +58,7 @@ def native_seller_case(fixture=None, buyer=None):
         rec.update(sender=buyer, receiver=payee, amount_micro_ccd=str(micro), memo_hex=memo_hex)
         return rec
 
-    guard = SellerCheck(registry=RecordedRegistry(fx), credentials=lambda account: fx['credential'])
+    guard = SellerCheck(registry=RecordedRegistry(fx), credentials=read)
     buyer = buyer or json.loads(RECEIPT.read_text())['buyer']
     record = pay_seller('judge-native-no-badge', fx['seller'], amount, buyer, cap,
                         check=guard, runner=recorded_dry_run)
@@ -207,6 +215,14 @@ def main():
     print('\nRecorded fixture · seller 1300 with its badge removed, offline', flush=True)
     print('Active · no badge, card matches the chain · owner identity threshold 2 of 3', flush=True)
     print('0.25 CCD under the 1 CCD cap      Page check PAY · payment guard dry run passed', flush=True)
+
+    page, split, split_calls = native_seller_case(json.loads(SPLIT_FIXTURE.read_text()), buyer=buyer)
+    require(page.verdict == ck.REFUSE and split['outcome'] == 'refused' and not split_calls,
+            'The page check and the payment guard disagree when the payee is not the owner: page %s, guard %s'
+            % (page.verdict, split['outcome']))
+    print('\nRecorded fixture · seller 1300 paying out to a second account, offline', flush=True)
+    print('Owner identity 2 of 3 · payee identity 1 of 3', flush=True)
+    print('0.25 CCD under the 1 CCD cap      Page check REFUSE · payment guard refused, no dry run', flush=True)
 
     print('\nEarlier run · finalized transactions read from the public testnet node', flush=True)
     result = run_node(ROOT / 'concordium' / 'verify_run.mjs', RECEIPT, evidence['agent']['agent_wallet'],

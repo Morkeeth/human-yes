@@ -26,7 +26,7 @@ Each check answers four questions from live chain data:
 
 1. Is the seller registered and active in the Agent Registry?
 2. Is the profile card it serves the same one that was registered on chain? With a Concordium badge, the badge must also be valid. Concordium says agents built on Concordium do not need a badge.
-3. Did an identity provider verify the owner, with at least two of the anonymity revokers (Concordium's privacy guardians) needed to reveal the person under a court order, as Concordium's documented minimum requires?
+3. Did an identity provider verify the owner, and the payee account when payments go elsewhere, each with at least two of the anonymity revokers (Concordium's privacy guardians) needed to reveal the person under a court order, as Concordium's documented minimum requires?
 4. Is the account that actually receives the payment (the agent wallet) identity-verified too?
 
 The answer is one word. `PAY` (exit 0): every check passed and the amount is within your cap. `HOLD FOR APPROVAL` (exit 2): the checks passed, the amount is over your cap. `REFUSE` (exit 1): a check failed. `CANNOT VERIFY` (exit 3): the registry or node did not answer, so do not pay. A buying agent can pay only when the exit code is 0, or call `GET /api/check?seller=1391&amount=0.25&cap=1` on the local page for JSON.
@@ -52,7 +52,7 @@ Built for the [Concordium Trusted Agents Hackathon](https://www.encodeclub.com/p
 
 ## What the command checks
 
-The walkthrough looks up the current state of both sellers and runs the buyer’s gate. It dry-runs a 0.25 CCD transfer to the active seller, stops a 1.50 CCD request at the 1 CCD cap, and refuses a 0.25 CCD purchase from the revoked seller. Offline, it runs one recorded seller with no badge, a card that matches the chain and a 2 of 3 owner identity through both the page check and the payment guard, and stops if they disagree. It then reads the four earlier finalized transactions from the public testnet node and prints their explorer links. A missing or mismatched chain result stops verification with an error.
+The walkthrough looks up the current state of both sellers and runs the buyer’s gate. It dry-runs a 0.25 CCD transfer to the active seller, stops a 1.50 CCD request at the 1 CCD cap, and refuses a 0.25 CCD purchase from the revoked seller. Offline, it runs one recorded seller with no badge, a card that matches the chain and a 2 of 3 owner identity through both the page check and the payment guard, and stops if they disagree. A second recorded seller pays out to an account other than its owner: the owner meets 2 of 3, the payee falls below it, and both checks must refuse. It then reads the four earlier finalized transactions from the public testnet node and prints their explorer links. A missing or mismatched chain result stops verification with an error.
 
 ### Check the over-budget approval yourself
 
@@ -82,7 +82,7 @@ The [application receipt](proof/live-run.json) also records the initial approval
 
 A procurement agent buying a vendor report has two decisions to make. Is this seller eligible to get paid? Has the buyer authorized the amount?
 
-1. The buyer looks up the seller through the Concordium Agent Registry MCP. It requires an active registration, a card that matches the one registered on chain, and a seller owner account with an identity credential and at least two required revokers. A card with a Verified by Concordium badge needs a valid badge. A card with no badge passes only when it matches the chain. The payment guard and `check.py` apply the same rule.
+1. The buyer looks up the seller through the Concordium Agent Registry MCP. It requires an active registration, a card that matches the one registered on chain, and an identity credential with at least two required revokers on the owner account and on the payee account that receives the money. A card with a Verified by Concordium badge needs a valid badge. A card with no badge passes only when it matches the chain. The payment guard and `check.py` call the same functions for the card and identity decisions, so they cannot disagree.
 2. The buyer can pay in native CCD below or at its cap. Above the cap, it holds the request for a separate signer. The approval covers the buyer, payee, seller, amount, token, network, request ID, one-time nonce and expiry. A change to the amount invalidates the approval.
 3. The transfer memo references the request, seller and hash of the evidence used to make the decision. An approved over-cap payment also commits to the approval signature. The application reports a payment as paid once the node confirms the finalized sender, payee, amount and memo.
 4. A later purchase checks the registry again. If the seller has been revoked, the buyer refuses the payment.

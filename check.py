@@ -150,41 +150,74 @@ class Report:
                 'checked_at': self.checked_at}
 
 
-def _identity_check(name, account, network, identity):
-    """Passes when an identity provider stands behind the account and revealing the person needs at
-    least two anonymity revokers. Concordium documents a minimum of two of three privacy guardians."""
-    cred = identity(account, network)
+def payee_of(agent):
+    """The account a payment goes to: the agent wallet, or the owner when the agent names no wallet."""
+    return agent.get('agent_wallet') or agent.get('owner_account')
+
+
+def identity_rule(cred, account):
+    """The one identity rule for one account, shared by the page and the payment guard.
+    Passes when an identity provider stands behind the account and revealing the person needs at
+    least two anonymity revokers. Concordium documents a minimum of two of three privacy guardians.
+    Returns (ok, detail)."""
     first = (cred.get('credentials') or [{}])[0]
     revokers = first.get('revokers') or {}
     threshold = first.get('revocation_threshold')
     if first.get('ip_identity') is None:
-        return Check(name, False, 'No identity provider stands behind %s.' % account)
+        return False, 'No identity provider stands behind %s.' % account
     if type(threshold) is not int or threshold < MIN_REVOKERS or len(revokers) < threshold:
-        return Check(name, False, 'Identity provider %s, but revealing the person needs %s of %d anonymity revokers, '
-                     'below the documented minimum of %d.' % (first.get('ip_identity'), threshold, len(revokers),
-                                                              MIN_REVOKERS))
-    return Check(name, True, 'Identity provider %s verified a real person. %d of %d anonymity revokers together can '
-                 'reveal them under a court order.' % (first.get('ip_identity'), threshold, len(revokers)))
+        return False, ('Identity provider %s, but revealing the person needs %s of %d anonymity revokers, '
+                       'below the documented minimum of %d.' % (first.get('ip_identity'), threshold, len(revokers),
+                                                                MIN_REVOKERS))
+    return True, ('Identity provider %s verified a real person. %d of %d anonymity revokers together can '
+                  'reveal them under a court order.' % (first.get('ip_identity'), threshold, len(revokers)))
+
+
+def identity_checks(agent, read):
+    """The one identity decision, shared by the page and the payment guard, so they cannot drift.
+    Checks the owner, and the payee too when payments go to a different account.
+    read(account) returns that account's identity credential. Returns [(Check, account, credential)]."""
+    owner, payee = agent.get('owner_account'), payee_of(agent)
+    out = []
+    cred = read(owner)
+    ok, detail = identity_rule(cred, owner)
+    out.append((Check('Owner is a verified person', ok, detail), owner, cred))
+    if payee != owner:
+        cred = read(payee)
+        ok, detail = identity_rule(cred, payee)
+        out.append((Check('Payee is a verified person', ok, 'Payments go to %s, not the owner. %s' % (payee, detail)),
+                    payee, cred))
+    else:
+        out.append((Check('Payee is a verified person', ok, 'Payments go to the owner account checked above.'),
+                     payee, cred))
+    return out
+
+
+def card_rule(badge, read_anchor):
+    """The one card rule, shared by the page and the payment guard. The served card must be the one
+    registered on chain. A badge, when present, must be valid. Concordium says agents built on
+    Concordium do not need a badge, so a card with no badge passes when its bytes still match the
+    on-chain anchor. read_anchor() is called only for a card with no badge.
+    Returns (ok, detail, anchor_match)."""
+    issues = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
+    if badge.get('badge_valid') is True:
+        return True, ('The card it serves is the one registered on chain, with the same owner and '
+                      'contracts, and a valid Concordium badge.'), None
+    if issues and all(NO_BADGE in i for i in issues):
+        match = (read_anchor() or {}).get('match')
+        if match is True:
+            return True, ('The card it serves is the one registered on chain. It has no badge, which '
+                          'Concordium says agents built on Concordium do not need.'), True
+        return False, 'The card has no badge and does not match the one registered on chain.', match
+    return False, 'Card check failed: ' + (issues[0] if issues else 'no details.'), None
 
 
 def card_check(registry, network, agent):
-    """The served card must be the one registered on chain. A badge, when present, must be valid.
-    Concordium says agents built on Concordium do not need a badge, so a card with no badge passes
-    when its bytes still match the on-chain anchor."""
-    name = 'Agent card matches the chain'
+    """Reads the badge and, for a card with no badge, the on-chain anchor, then applies card_rule."""
     badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']}) or {}
-    issues = [i.get('message', '') for i in badge.get('issues') or [] if i.get('severity') == 'error']
-    if badge.get('badge_valid') is True:
-        return Check(name, True, 'The card it serves is the one registered on chain, with the same owner and '
-                     'contracts, and a valid Concordium badge.')
-    if issues and all(NO_BADGE in i for i in issues):
-        anchor = registry.call('verify_agent_card', {'network': network, 'token_id': agent.get('token_id_u64',
-                                                                                              agent.get('token_id'))}) or {}
-        if anchor.get('match') is True:
-            return Check(name, True, 'The card it serves is the one registered on chain. It has no badge, which '
-                         'Concordium says agents built on Concordium do not need.')
-        return Check(name, False, 'The card has no badge and does not match the one registered on chain.')
-    return Check(name, False, 'Card check failed: ' + (issues[0] if issues else 'no details.'))
+    ok, detail, _ = card_rule(badge, lambda: registry.call('verify_agent_card', {
+        'network': network, 'token_id': agent.get('token_id_u64', agent.get('token_id'))}))
+    return Check('Agent card matches the chain', ok, detail)
 
 
 def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000, registry=None, identity=None,
@@ -217,22 +250,13 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
                                 'The owner revoked this agent%s.' % (': ' + reason if reason else '')
                                 if status == 'Revoked' else 'Status is %s.' % status))
         rep.checks.append(card_check(registry, network, agent))
-        owner = agent.get('owner_account')
-        wallet = agent.get('agent_wallet')
-        rep.payee = wallet or owner
+        rep.payee = payee_of(agent)
         if any(c.ok is not True for c in rep.checks):
             skipped = 'Not checked: an earlier check already failed.'
             rep.checks += [Check('Owner is a verified person', None, skipped),
                            Check('Payee is a verified person', None, skipped)]
             return _decide(rep)
-        rep.checks.append(_identity_check('Owner is a verified person', owner, network, identity))
-        if wallet and wallet != owner:
-            c = _identity_check('Payee is a verified person', wallet, network, identity)
-            c.detail = 'Payments go to %s, not the owner. %s' % (wallet, c.detail)
-            rep.checks.append(c)
-        else:
-            rep.checks.append(Check('Payee is a verified person', rep.checks[-1].ok,
-                                    'Payments go to the owner account checked above.'))
+        rep.checks += [c for c, _, _ in identity_checks(agent, lambda account: identity(account, network))]
     except Unreachable as exc:
         rep.verdict, rep.summary = UNKNOWN, str(exc) + ' Do not pay until a check succeeds.'
         return rep

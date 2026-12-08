@@ -94,7 +94,7 @@ class SellerCheckTests(unittest.TestCase):
         self.assertFalse(v.ok)
         text = ' '.join(v.reasons)
         self.assertIn('badge', text)
-        self.assertIn('threshold', text)
+        self.assertIn('below the documented minimum of 2', text)
 
     def test_unknown_agent_is_refused(self):
         v = gate().check('ccd:testnet:999999')
@@ -109,7 +109,7 @@ class SellerCheckTests(unittest.TestCase):
             return data
         v = gate(credentials=weak).check('ccd:testnet:1346')
         self.assertFalse(v.ok)
-        self.assertIn('threshold', ' '.join(v.reasons))
+        self.assertIn('below the documented minimum of 2', ' '.join(v.reasons))
 
     def test_credential_without_identity_provider_is_refused(self):
         def none(account):
@@ -180,6 +180,68 @@ class SameRuleTests(unittest.TestCase):
                     return copy.deepcopy(fx['check_badge'])
                 return super().call(tool, args)
         self.assertFalse(gate(registry=Flaky()).check('ccd:testnet:1300').ok)
+
+
+class OwnerPayeeTests(unittest.TestCase):
+    """The page and the payment guard decide identity with one shared function, check.identity_checks.
+    Fixture owner_payee_split_1300.json: owner 2 of 3, a separate payee 1 of 3. The guard must be
+    ok exactly when the page does not refuse, for every owner and payee combination below."""
+    def split(self):
+        return load('owner_payee_split_1300.json')
+
+    def run_both(self, fx):
+        import judge
+        return judge.native_seller_case(fx)
+
+    def assert_agree(self, fx, want_pay):
+        import check as ck
+        page, rec, calls = self.run_both(fx)
+        self.assertEqual(page.verdict, ck.PAY if want_pay else ck.REFUSE, page.summary)
+        self.assertEqual(rec['outcome'], 'simulated' if want_pay else 'refused', rec['reasons'])
+        self.assertEqual(len(calls), 1 if want_pay else 0)
+        return page, rec, calls
+
+    def test_owner_meets_threshold_payee_below_both_refuse(self):
+        fx = self.split()
+        payee = fx['agent_of']['agent_wallet']
+        page, rec, _ = self.assert_agree(fx, want_pay=False)
+        self.assertIn(payee, ' '.join(rec['reasons']))
+        self.assertEqual(rec['evidence']['payee_exhibit']['account'], payee)
+        self.assertEqual(rec['evidence']['payee_exhibit']['revocation_threshold'], 1)
+        self.assertEqual(rec['evidence']['exhibit']['revocation_threshold'], 2)
+
+    def test_owner_below_payee_meets_threshold_both_refuse(self):
+        fx = self.split()
+        owner, payee = fx['agent_of']['owner_account'], fx['agent_of']['agent_wallet']
+        fx['credentials'][owner]['credentials'][0]['revocation_threshold'] = 1
+        fx['credentials'][payee]['credentials'][0]['revocation_threshold'] = 2
+        self.assert_agree(fx, want_pay=False)
+
+    def test_payee_without_identity_provider_both_refuse(self):
+        fx = self.split()
+        payee = fx['agent_of']['agent_wallet']
+        fx['credentials'][payee]['credentials'][0]['revocation_threshold'] = 2
+        fx['credentials'][payee]['credentials'][0]['ip_identity'] = None
+        self.assert_agree(fx, want_pay=False)
+
+    def test_both_meet_threshold_both_pay_the_payee(self):
+        fx = self.split()
+        payee = fx['agent_of']['agent_wallet']
+        fx['credentials'][payee]['credentials'][0]['revocation_threshold'] = 2
+        _, rec, calls = self.assert_agree(fx, want_pay=True)
+        self.assertEqual(calls[0][1], payee)
+
+    def test_payee_is_owner_reads_one_account(self):
+        fx = load('native_no_badge_1300.json')
+        self.assertEqual(fx['agent_of']['agent_wallet'], fx['agent_of']['owner_account'])
+        _, rec, _ = self.assert_agree(fx, want_pay=True)
+        self.assertIsNone(rec['evidence']['payee_exhibit'])
+
+    def test_one_function_decides_for_both(self):
+        import check as ck
+        self.assertIs(ct.identity_checks, ck.identity_checks)
+        self.assertIs(ct.card_rule, ck.card_rule)
+        self.assertFalse(hasattr(ct, 'MIN_THRESHOLD'))
 
 
 class EvidenceTests(unittest.TestCase):

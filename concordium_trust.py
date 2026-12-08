@@ -6,8 +6,12 @@ Before an agent may pay a seller agent, Human Yes asks three questions:
    valid badge. A card with no badge passes only when it is the card registered on
    chain, because Concordium says agents built on Concordium need no badge. This is
    the same rule as check.py's card_check.
-3. Is the seller's owner account backed by an identity provider, with encrypted
-   identity shares held by anonymity revokers at a threshold of 2 or more?
+3. Are the seller's owner account, and the payee account when payments go
+   elsewhere, each backed by an identity provider, with encrypted identity shares
+   held by anonymity revokers at a threshold of 2 or more?
+
+Questions 2 and 3 are decided by check.py's card_rule and identity_checks, the
+same functions the page uses, so the page and this guard cannot disagree.
 
 If all three hold, the purchase may proceed under the owner's limits, and a
 sealed evidence file is kept. The file holds the registry record, the card hash
@@ -25,7 +29,7 @@ import re
 import subprocess
 import urllib.request
 
-from check import NO_BADGE
+from check import card_rule, identity_checks, payee_of
 
 MCP_URL = os.environ.get('CCD_REGISTRY_MCP', 'https://agent-registry-mcp.concordium.com/mcp')
 HELPER = Path(__file__).parent / 'concordium' / 'credential.mjs'
@@ -34,7 +38,6 @@ SEND_HELPER = Path(__file__).parent / 'concordium' / 'send.mjs'
 TEST_APPROVER_HELPER = Path(__file__).parent / 'concordium' / 'test_approver.mjs'
 MEMO_MAX = 256
 SELLER = re.compile(r'ccd:testnet:(\d{1,19})')
-MIN_THRESHOLD = 2
 
 
 class Registry:
@@ -88,7 +91,16 @@ class Verdict:
     agent: dict = field(default_factory=dict)
     card: dict = field(default_factory=dict)
     exhibit: dict = field(default_factory=dict)
+    payee_exhibit: dict = field(default_factory=dict)
     checked_at: str = ''
+
+
+def _exhibit(cred):
+    first = (cred.get('credentials') or [{}])[0]
+    return {'account': cred.get('account'), 'block_height': cred.get('block_height'),
+            'block_hash': cred.get('block_hash'), 'read_at': cred.get('read_at'),
+            'credential_type': first.get('type'), 'ip_identity': first.get('ip_identity'),
+            'revocation_threshold': first.get('revocation_threshold'), 'revokers': first.get('revokers') or {}}
 
 
 class SellerCheck:
@@ -125,35 +137,30 @@ class SellerCheck:
                   'on_chain_sha256': (badge.get('on_chain') or {}).get('metadata_hash_hex') or agent.get('metadata_hash_hex'),
                   'http_status': badge.get('http_status'), 'badge_valid': badge.get('badge_valid'),
                   'checks': badge.get('checks'), 'errors': errors}
-        # Same rule as check.card_check: a valid badge passes; a card whose only error is a missing
-        # badge passes when it matches the on-chain anchor; anything else refuses.
-        if badge.get('badge_valid') is not True:
-            if errors and all(NO_BADGE in e for e in errors):
-                try:
-                    anchor = self.registry.call('verify_agent_card', {'token_id': token}) or {}
-                except (OSError, ValueError, KeyError) as exc:
-                    anchor = {'match': None, 'error': 'anchor check failed: ' + type(exc).__name__}
-                v.card['anchor_match'] = anchor.get('match')
-                if anchor.get('match') is not True:
-                    v.reasons.append('The card has no badge and does not match the one registered on chain.')
-            else:
-                v.reasons.append('Seller badge is not valid' + (': ' + errors[0] if errors else '.'))
+
+        def read_anchor():
+            try:
+                anchor = self.registry.call('verify_agent_card', {'token_id': token}) or {}
+            except (OSError, ValueError, KeyError) as exc:
+                anchor = {'match': None, 'error': 'anchor check failed: ' + type(exc).__name__}
+            v.card['anchor_match'] = anchor.get('match')
+            return anchor
+        ok, detail, _ = card_rule(badge, read_anchor)
+        if not ok:
+            v.reasons.append(detail)
         try:
-            cred = self.credentials(agent['owner_account'])
+            (owner, _, owner_cred), (payee, payee_account, payee_cred) = identity_checks(agent, self.credentials)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            v.reasons.append('Could not read owner identity on testnet: ' + type(exc).__name__)
+            v.reasons.append('Could not read the owner or payee identity on testnet: ' + type(exc).__name__)
             return v
-        first = (cred.get('credentials') or [{}])[0]
-        revokers = first.get('revokers') or {}
-        threshold = first.get('revocation_threshold')
-        v.exhibit = {'account': cred.get('account'), 'block_height': cred.get('block_height'),
-                     'block_hash': cred.get('block_hash'), 'read_at': cred.get('read_at'),
-                     'credential_type': first.get('type'), 'ip_identity': first.get('ip_identity'),
-                     'revocation_threshold': threshold, 'revokers': revokers}
-        if first.get('ip_identity') is None:
-            v.reasons.append('Owner account has no identity provider.')
-        elif type(threshold) is not int or threshold < MIN_THRESHOLD or len(revokers) < threshold:
-            v.reasons.append(f'Owner identity threshold is below {MIN_THRESHOLD} of the revokers.')
+        v.exhibit = _exhibit(owner_cred)
+        separate_payee = payee_account != agent.get('owner_account')
+        if separate_payee:
+            v.payee_exhibit = _exhibit(payee_cred)
+        if owner.ok is not True:
+            v.reasons.append('Owner: ' + owner.detail)
+        if separate_payee and payee.ok is not True:
+            v.reasons.append('Payee: ' + payee.detail)
         v.ok = not v.reasons
         return v
 
@@ -168,7 +175,7 @@ def evidence_file(request_id, seller, amount, purpose, verdict, request_state=No
             'request_id': request_id, 'request_state': request_state, 'seller': seller, 'amount': amount, 'unit': 'micro_ccd',
             'purpose': purpose, 'checked_at': verdict.checked_at, 'verdict_ok': verdict.ok,
             'reasons': verdict.reasons, 'agent': verdict.agent, 'card': verdict.card,
-            'exhibit': verdict.exhibit,
+            'exhibit': verdict.exhibit, 'payee_exhibit': verdict.payee_exhibit or None,
             'note': ('The revoker shares are encrypted. Only an authority with a court order can ask '
                      'the anonymity revokers to open them. This file cannot.')}
     return {**body, 'seal_sha256': _seal(body)}
@@ -181,7 +188,7 @@ def verify_seal(ev):
 def payment_request(request_id, amount_micro_ccd, verdict):
     """An unsigned CCD transfer for the owner's wallet to sign. Never signed here."""
     return {'network': 'testnet', 'kind': 'simple_transfer', 'request_id': request_id,
-            'to': verdict.agent.get('agent_wallet') or verdict.agent.get('owner_account'),
+            'to': payee_of(verdict.agent),
             'amount_micro_ccd': str(int(amount_micro_ccd)), 'memo': request_id, 'signed': False}
 
 
@@ -246,6 +253,7 @@ def _signed_paid(res, buyer, payee, amount_micro_ccd, memo_hex):
 def pay_seller(request_id, seller, amount_micro_ccd, buyer, cap_micro_ccd, check=None, runner=None,
                signed_runner=None, approval=None, clock=None):
     """Pays a seller agent in CCD only after the owner's limit and all three seller checks pass.
+    The seller checks include the identity of the account that receives the money.
 
     The memo carries the request, the seller agent and the evidence seal, so the payment on chain
     points at the exact evidence the buyer relied on. Without signed_runner the transfer is a node
@@ -281,7 +289,7 @@ def pay_seller(request_id, seller, amount_micro_ccd, buyer, cap_micro_ccd, check
     if not v.ok:
         rec['reasons'] += v.reasons
         return _sealed(rec)
-    payee = v.agent.get('agent_wallet') or v.agent.get('owner_account')
+    payee = payee_of(v.agent)
     try:
         memo = _cbor_text(json.dumps({'aa': request_id, 'seller': seller, 'seal': ev['seal_sha256']},
                                      separators=(',', ':')))

@@ -39,7 +39,7 @@ def main():
     run = f'approval-{int(time.time())}'
     check = ct.SellerCheck()
     seller_agent = check.check(PAID_SELLER).agent
-    payee = seller_agent.get('agent_wallet') or seller_agent.get('owner_account')
+    payee = ct.payee_of(seller_agent)
 
     request = f'{run}-over'
     stopped = ct.pay_seller(request, PAID_SELLER, OVER, buyer, cap_micro_ccd=BUDGET, check=check)

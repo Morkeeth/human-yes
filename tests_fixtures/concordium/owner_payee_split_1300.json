@@ -1,0 +1,118 @@
+{
+  "about": "Owner and payee differ. Built from native_no_badge_1300.json: the same active seller 1300 with no badge and a card that matches the on-chain anchor, owner identity 2 of 3. The agent wallet is set to a second account, 4nbXz (the recorded owner of seller 1346, read 20 Nov 2026), with its revocation threshold lowered to 1 of 3. Payments go to that wallet, so the page and the payment guard must both refuse. 0.25 CCD under a 1 CCD cap.",
+  "seller": "ccd:testnet:1300",
+  "amount_micro_ccd": 250000,
+  "cap_micro_ccd": 1000000,
+  "agent_of": {
+    "network": "testnet",
+    "token_address": "JyP9UGK4ajaPRQGJQiDpi",
+    "token_id": "1300",
+    "token_id_u64": 1300,
+    "owner_account": "45GYzCjNUQurQEN8TRmWDjdYhfKJgrusZ6jUGs373NamwjmRh6",
+    "agent_uri": "https://registry-testnet.modernmiracle.org/agents/1300/.well-known/agent-card.json",
+    "metadata_hash_hex": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e",
+    "external_reference": {
+      "contract_address": {
+        "index": 12801,
+        "subindex": 0
+      },
+      "kind": "Cis8",
+      "key": {
+        "namespace": "eip155:1",
+        "key_type": "secp256k1-uncompressed",
+        "public_key_hex": "044f37249ed76553de97f76cdac54d50fe90b3bc1c84790df9a2f34de00c7f7b7cd0397f39663985a4e69b39294d5ef5d481da4fc62f7c9b4150b0f48bb87631bb"
+      }
+    },
+    "agent_wallet": "4nbXzJQtZhjs2xmQPY5fpaS12No88VXPa9CrcbipYeQYYWoLpn",
+    "status": "Active",
+    "registered_at": "2026-11-19T16:02:52.939+00:00"
+  },
+  "check_badge": {
+    "token_id": 1300,
+    "token_address": "JyP9UGK4ajaPRQGJQiDpi",
+    "agent_uri": "https://registry-testnet.modernmiracle.org/agents/1300/.well-known/agent-card.json",
+    "http_status": 200,
+    "card_sha256": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e",
+    "on_chain": {
+      "owner_account": "45GYzCjNUQurQEN8TRmWDjdYhfKJgrusZ6jUGs373NamwjmRh6",
+      "status": "Active",
+      "agent_uri": "https://registry-testnet.modernmiracle.org/agents/1300/.well-known/agent-card.json",
+      "metadata_hash_hex": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e"
+    },
+    "checks": {
+      "on_chain_agent_found": true,
+      "status_active": true,
+      "has_agent_uri": true,
+      "card_fetched": true,
+      "hash_matches_on_chain": true,
+      "badge_present": false,
+      "badge_well_formed": false
+    },
+    "badge_valid": false,
+    "issues": [
+      {
+        "severity": "error",
+        "message": "card carries no Concordium badge, neither the A2A extension nor a top-level field"
+      }
+    ],
+    "network": "testnet",
+    "expected": {
+      "chain": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+      "contracts": {
+        "cis8004": "12802,0",
+        "cis8": "12801,0"
+      }
+    }
+  },
+  "verify_agent_card": {
+    "network": "testnet",
+    "token_id": "1300",
+    "on_chain_uri": "https://registry-testnet.modernmiracle.org/agents/1300/.well-known/agent-card.json",
+    "on_chain_hash_hex": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e",
+    "fetched": {
+      "http_status": 200,
+      "sha256_hex": "9ce99963ca2c26cdca9364bdb162327184c36128a60ec038a43757bc1761a79e"
+    },
+    "match": true
+  },
+  "credentials": {
+    "45GYzCjNUQurQEN8TRmWDjdYhfKJgrusZ6jUGs373NamwjmRh6": {
+      "read_at": "2026-11-20T22:08:41.799Z",
+      "grpc_host": "grpc.testnet.concordium.com",
+      "block_height": "51076963",
+      "block_hash": "3c4e5e863759579fc05a1dd8db649f37bb597a4f465f4805d9689c57dfb4341a",
+      "account": "45GYzCjNUQurQEN8TRmWDjdYhfKJgrusZ6jUGs373NamwjmRh6",
+      "credentials": [
+        {
+          "type": "normal",
+          "ip_identity": 0,
+          "revocation_threshold": 2,
+          "revokers": {
+            "1": "b68505aee7b9d515b26fa33acf7f34fc637bf2875a304c155756a9adddc5267174cba80513b197ff25a2bb0296fa42b1836baac7b46dbff549d2f73d2f9cd4a7705897bfa3a3d4126915a8c3c0a30dec720e9dc6d02311e07eb6ac4e4c797450",
+            "2": "b10eceae98c06bf9b58e78b9c3a9da1dc645b58f4af5545e34eadee07928c1b09b6968c5c9517c41b21b7f421c2a42dcae612b117a242ab6bab0dd68a83d791ad412815408a9795726a7ecf293ea0942b573ec3ebb4af39d27934dad3658f1f1",
+            "3": "b49aab483ba849b259212f385a673c70a455fec438d2904e9233b9e9aa70ddd40e2bd0bd693143a973f27bac9773b619aace38434ee63d816911ed4734806381018a34b36e4f8722edac4d11192d2769c0b31185d05aa5b6227e6064de513dbc"
+          }
+        }
+      ]
+    },
+    "4nbXzJQtZhjs2xmQPY5fpaS12No88VXPa9CrcbipYeQYYWoLpn": {
+      "read_at": "2026-11-20T21:57:55.673Z",
+      "grpc_host": "grpc.testnet.concordium.com",
+      "block_height": "51076640",
+      "block_hash": "c8b24a0261d55452d10df0c725a5a02d4f1fb678f6853f5791ccfded309289a3",
+      "account": "4nbXzJQtZhjs2xmQPY5fpaS12No88VXPa9CrcbipYeQYYWoLpn",
+      "credentials": [
+        {
+          "type": "normal",
+          "ip_identity": 0,
+          "revocation_threshold": 1,
+          "revokers": {
+            "1": "aed25b29e2a0d95f2e4152a021651ca09a1e8f87a7d0995d023ae81e02e4ca30a75381ba00ebb4f7051dae064e4857a4aea4d7f0b7ce331b741e8003a40c00e63fa9d0dca67df4f6e16cf8d5d32030efe626b3f17f70aa7da9d90155968c69cf",
+            "2": "b57f0c5cd3ff63cabc765e13b54fc0633ec1e1c99a3cc3c6ce2e4d317e77b15d3847783a83385b9a668470a4c159a4a3ac4ecc773ee2a51d70bb1ce905b076507d800ab65c235fa3f95a047ef10253676f07a469e3781398e3070533c2c27dab",
+            "3": "935f85d42473695581a24e197b82513b0acd3d2f137926c646068ae09fd18259690534d28041b80bf3349268898f437db09be45beaddf75cbf439878960b679d997ea119b058c5ca3b1fec7033c6f8ffe572d62238f80618de1bfb0aa1373090"
+          }
+        }
+      ]
+    }
+  }
+}
