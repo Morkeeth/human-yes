@@ -249,7 +249,12 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
     rep.network = network
     try:
         agent = registry.call(tool, {'network': network, **args})
-        if not agent or agent.get('_error'):
+        # The registry answers null for an unknown seller. Anything else that is not a record is an outage.
+        if isinstance(agent, dict) and agent.get('_error'):
+            raise Unreachable('The Concordium Agent Registry returned an error (%s).' % agent['_error'][:120])
+        if agent is not None and (not isinstance(agent, dict) or not agent):
+            raise TypeError('agent record')
+        if agent is None:
             rep.checks.append(Check('Registered in the Agent Registry', False,
                                     'No agent with this id is registered on %s.' % network))
             return _decide(rep)

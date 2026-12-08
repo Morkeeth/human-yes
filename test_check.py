@@ -153,6 +153,19 @@ class Verdicts(unittest.TestCase):
             with self.assertRaises(ck.Unreachable):
                 ck.Registry(tries=1, sleep=lambda s: None).call('get_agent', {})
 
+    def test_registry_tool_error_or_bad_record_cannot_verify_and_null_refuses(self):
+        class Reg:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def call(self, tool, args):
+                return self.answer
+        for answer in ({'_error': 'timeout'}, {}, [], 'x'):
+            rep = self.run_check(registry=Reg(answer))
+            self.assertEqual(rep.verdict, ck.UNKNOWN, answer)
+        rep = self.run_check(registry=Reg(None))
+        self.assertEqual(rep.verdict, ck.REFUSE)
+
     def test_node_down_cannot_verify(self):
         def down(account, network):
             raise ck.Unreachable('The public testnet node did not answer the identity read. Try again.')
