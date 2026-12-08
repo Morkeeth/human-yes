@@ -34,7 +34,7 @@ if (cmd === 'verify') {
   const [hash] = rest;
   if (!/^[0-9a-f]{64}$/i.test(hash ?? '')) usage();
   const txHash = TransactionHash.fromHexString(hash.toLowerCase());
-  const read = readTransfer(await waitForFinal(() => client.getBlockItemStatus(txHash), { attempts: 45 }));
+  const read = readTransfer(await waitForFinal(() => client.getBlockItemStatus(txHash), { attempts: 15 }));
   console.log(JSON.stringify({ mode: 'wallet', tx_hash: hash.toLowerCase(), ...read }));
 } else {
   usage();

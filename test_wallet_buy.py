@@ -114,7 +114,9 @@ class WalletBuyTests(unittest.TestCase):
 
     def test_wrong_signer_or_bad_signature_is_refused(self):
         req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
-        self.assertEqual(self.buyer.approve(req['request_id'], BUYER, SIG)['decision'], 'REFUSE')
+        out = self.buyer.approve(req['request_id'], BUYER, SIG)
+        self.assertEqual(out['decision'], 'REFUSE')
+        self.assertIn('not from the approver', out['reasons'][0])
         self.assertEqual(self.buyer.approve(req['request_id'], TEST_APPROVER, {'0': {'0': 'cd' * 64}})['decision'], 'REFUSE')
 
     def test_an_approval_cannot_be_used_for_another_request(self):
@@ -132,9 +134,16 @@ class WalletBuyTests(unittest.TestCase):
 
     def test_mainnet_or_bad_inputs_are_refused(self):
         for args in (('ccd:mainnet:843', '0.25', '1', BUYER), ('1346', '0', '1', BUYER),
-                     ('1346', 'x', '1', BUYER), ('1346', '0.25', '1', 'not-an-account')):
+                     ('1346', 'x', '1', BUYER), ('1346', '0.25', '1', 'not-an-account'),
+                     ('1346', '0.25', '1', BUYER[:-1] + ('1' if BUYER[-1] != '1' else '2'))):
             with self.assertRaises(wb.BuyError):
                 self.buyer.prepare(*args)
+
+
+class OutageTests(unittest.TestCase):
+    def test_registry_outage_reads_cannot_verify_not_refuse(self):
+        self.assertEqual(wb._refusal(['Could not verify seller on testnet: OSError']), 'CANNOT VERIFY')
+        self.assertEqual(wb._refusal(['The owner revoked this agent.']), 'REFUSE')
 
 
 class ApprovalTextTests(unittest.TestCase):

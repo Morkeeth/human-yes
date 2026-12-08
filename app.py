@@ -215,7 +215,7 @@ def buy_page():
             '<li>Buy within your cap, then buy above it and approve.</li></ol>'
             '<button id="connect" class="connect" type="button">Connect wallet</button>'
             '<p id="accounts" class="accounts"></p>'
-            '<form id="buy-form" hidden>'
+            '<form id="buy-form">'
             '<div class="row"><label for="seller">Seller agent on testnet: token id</label>'
             '<input id="seller" value="1391" autocomplete="off" required></div>'
             '<div class="money"><div><label for="amount">Payment, CCD</label><input id="amount" value="0.25" inputmode="decimal"></div>'
@@ -223,7 +223,7 @@ def buy_page():
             '<div class="row"><label for="buyer">Buyer account (pays)</label><input id="buyer" autocomplete="off" required></div>'
             '<div class="row"><label for="approver">Approver account (signs above the cap)</label><input id="approver" autocomplete="off"></div>'
             '<button type="submit">Check seller and buy</button></form>'
-            '<p id="status" class="status">Connect your wallet to start.</p>'
+            '<p id="status" class="status">You can check a seller now. Connect your wallet to buy.</p>'
             '<div id="approve-box" class="approve" hidden><div class="decision">HOLD FOR APPROVAL</div>'
             '<p>Approver <code id="approver-name"></code> must sign this text in the wallet:</p>'
             '<pre id="approval-text"></pre><button id="approve" type="button">Sign as approver, then send</button></div>'
@@ -294,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, json.dumps({'error': 'not found'}), 'application/json')
         if self.headers.get('origin') not in (None, 'http://127.0.0.1:%d' % PORT, 'http://localhost:%d' % PORT):
             return self.send(403, json.dumps({'error': 'cross-site request refused'}), 'application/json')
+        if (self.headers.get('content-type') or '').split(';')[0].strip() != 'application/json':
+            return self.send(415, json.dumps({'error': 'send JSON'}), 'application/json')
         try:
             n = int(self.headers.get('content-length') or 0)
             if n > 20000:

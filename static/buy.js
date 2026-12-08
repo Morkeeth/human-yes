@@ -41,11 +41,14 @@
     $('accounts').textContent = accounts.length
       ? 'Connected: ' + accounts.join(', ')
       : 'The wallet connected no account.';
-    show('buy-form', true);
     say('Wallet connected. Pick a seller and an amount.');
   }
 
   async function send() {
+    if (!wallet) {
+      say(req.decision + '. Connect your wallet to send this payment.', 'bad');
+      return;
+    }
     say('Confirm the transfer in your wallet.');
     const payload = {
       amount: sdk.CcdAmount.fromMicroCcd(BigInt(req.amount_micro_ccd)),
@@ -53,7 +56,7 @@
       memo: new sdk.DataBlob(hexBytes(req.memo_hex).buffer),
     };
     const tx = await wallet.sendTransaction(req.buyer, sdk.AccountTransactionType.TransferWithMemo, payload);
-    say('Sent. Waiting for the chain to finalize it. This takes about ten seconds.');
+    say('Sent. Waiting for the chain to finalize it. This usually takes about ten seconds; the page gives up after thirty.');
     const receipt = await post('/api/buy/confirm', { request_id: req.request_id, tx_hash: tx });
     show('approve-box', false);
     if (receipt.paid) {
@@ -82,6 +85,10 @@
         say('Refused: ' + req.reasons.join(' '), 'bad');
         return;
       }
+      if (req.decision === 'CANNOT VERIFY') {
+        say('Cannot verify the seller right now, so do not pay. Try again in a minute. ' + req.reasons.join(' '), 'bad');
+        return;
+      }
       if (req.decision === 'PAY') {
         await send();
         return;
@@ -97,6 +104,10 @@
 
   async function approve() {
     try {
+      if (!wallet) {
+        say('Connect your wallet first. The approver signs in the wallet.', 'bad');
+        return;
+      }
       if (!req.memo_hex) {
         say('Sign the approval in your wallet with the approver account.');
         const signature = await wallet.signMessage(req.approver, req.approval_text);

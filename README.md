@@ -10,7 +10,7 @@ You need Python 3.11+, Node.js 20+ and [Concordium Wallet for Web](https://chrom
 git clone https://github.com/Morkeeth/human-yes.git
 cd human-yes
 (cd concordium && npm ci)
-python3 app.py          # then open http://127.0.0.1:8402/buy
+python3 app.py          # then open http://127.0.0.1:8402/buy (PORT=8500 python3 app.py for another port)
 ```
 
 1. Connect the wallet and allow both accounts. The page fills in the buyer and the approver.

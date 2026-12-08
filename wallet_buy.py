@@ -15,6 +15,7 @@ Holds no keys. Requests live in memory; a restart forgets unfinished requests.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -38,6 +39,11 @@ class BuyError(ValueError):
     pass
 
 
+def _refusal(reasons):
+    # An outage is not a verdict on the seller: say so, as check.py does with exit code 3.
+    return 'CANNOT VERIFY' if any(r.startswith('Could not verify') for r in reasons) else 'REFUSE'
+
+
 def _seller_id(raw):
     raw = (raw or '').strip()
     if raw.isdigit():
@@ -47,10 +53,32 @@ def _seller_id(raw):
     raise BuyError('Seller must be a testnet token id, like 1391. Wallet purchases run on testnet only.')
 
 
+B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+REASONS = {
+    'missing_signature': 'The wallet returned no signature.',
+    'wrong_approver': 'The signature is not from the approver named for this payment.',
+    'buyer_is_approver': 'The buyer cannot approve its own payment.',
+    'wrong_payment': 'The signature covers a different payment.',
+    'signature_failed': "The signature does not match the approver's keys on chain.",
+    'expired': 'The approval expired. Start again.',
+    'replay': 'This approval was already used.',
+}
+
+
+def _base58check_ok(text):
+    n = 0
+    for ch in text:
+        n = n * 58 + B58.index(ch)
+    raw = n.to_bytes(37, 'big') if n < 1 << 296 else b''
+    if len(raw) != 37 or raw[0] != 1:
+        return False
+    return hashlib.sha256(hashlib.sha256(raw[:33]).digest()).digest()[:4] == raw[33:]
+
+
 def _account(raw, what):
     raw = (raw or '').strip()
-    if not ACCOUNT.match(raw):
-        raise BuyError(f'{what} must be a Concordium account address.')
+    if not ACCOUNT.match(raw) or not _base58check_ok(raw):
+        raise BuyError(f'{what} must be a Concordium account address. Check that it was copied whole.')
     return raw
 
 
@@ -89,7 +117,7 @@ class Buyer:
         if amount_micro <= cap_micro:
             rec = ct.pay_seller(request_id, seller, amount_micro, buyer, cap_micro, check=self.check, runner=self.dry_run)
             if rec['outcome'] != 'simulated':
-                return {**base, 'decision': 'REFUSE', 'reasons': rec['reasons']}
+                return {**base, 'decision': _refusal(rec['reasons']), 'reasons': rec['reasons']}
             req = {**base, 'decision': 'PAY', 'payee': rec['payment']['payee_expected'],
                    'memo_hex': rec['payment']['memo_expected_hex'], 'guard': rec, 'approval': None}
         else:
@@ -98,7 +126,7 @@ class Buyer:
                 raise BuyError('The approver must be a different account from the buyer.')
             v = self.check.check(seller)
             if not v.ok:
-                return {**base, 'decision': 'REFUSE', 'reasons': v.reasons}
+                return {**base, 'decision': _refusal(v.reasons), 'reasons': v.reasons}
             payment = ca.build_phone_payment(
                 buyer=buyer, payee=ct.payee_of(v.agent), seller=seller, amount_micro_ccd=amount_micro,
                 reason='over cap purchase', request_id=request_id,
@@ -128,8 +156,9 @@ class Buyer:
                             int(req['cap_micro_ccd']), check=self.check, runner=self.dry_run,
                             approval=approval, clock=self.clock())
         if rec['outcome'] != 'simulated':
-            req['last_refusal'] = rec['reasons']
-            return {**self.public(req), 'decision': 'REFUSE', 'reasons': rec['reasons']}
+            reasons = [REASONS.get(r, r) for r in rec['reasons']]
+            req['last_refusal'] = reasons
+            return {**self.public(req), 'decision': 'REFUSE', 'reasons': reasons}
         if rec['payment']['payee_expected'] != req['payee']:
             raise BuyError('The seller changed its payee after the approval text was shown. Start again.')
         req.update(memo_hex=rec['payment']['memo_expected_hex'], guard=rec,
