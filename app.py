@@ -144,8 +144,7 @@ def result_html(rep):
     if rep.verdict == ck.HOLD:
         nxt = ('<div class="next">Over the cap, Human Yes holds the payment until a separate approver signs this '
                'exact payee, amount, nonce and expiry. <a href="%s#check-the-over-budget-approval-yourself">See the '
-               'signed approval on testnet</a>. That approver is a script-held test key; a buyer-controlled wallet is the next '
-               'step.</div>' % REPO)
+               'signed approval on testnet</a>, or <a href="/buy">approve one from your own wallet</a>.</div>' % REPO)
     return ('<div class="result" id="result"><div class="verdict v-%s"><b>%s</b><p>%s</p></div>%s%s%s</div>' % (
         CLASS[rep.verdict], escape(rep.verdict), escape(rep.summary), rows,
         '<ol>%s</ol>' % checks if checks else '', nxt))

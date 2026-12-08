@@ -2,7 +2,7 @@
 
 **A buying agent checks who it’s paying before it spends. Over budget, it waits for approval of that exact payment.**
 
-## Buy from a seller with your own wallet (testnet, about 3 minutes)
+## Buy from a seller with your own wallet (testnet)
 
 You need Python 3.11+, Node.js 20+ and [Concordium Wallet for Web](https://chromewebstore.google.com/detail/concordium-wallet/mnnkpffndmickbiakofclnpoiajlegmg) set to **Testnet** with two accounts: a buyer and an approver. Give each account test CCD with the wallet's Request CCD button ([Concordium docs](https://docs.concordium.com/en/mainnet/docs/plt/setup-guide/request-ccd.html)).
 
@@ -84,7 +84,7 @@ The same command rechecks one [1.50 CCD payment above the 1 CCD cap](https://ccd
 
 It then runs the real approval gate on that signature, with nothing sent. The exact payment passes. A replay, one extra micro CCD, a different payee, an altered signature, the buyer approving itself and an expired approval are each refused.
 
-The cap is enforced by the buyer's application. The chain does not stop a key holder from sending a transfer without approval. The check proves that this payment carried a valid approval from the separate test account.
+For this recorded payment, the buyer's application enforced the cap: the chain would not have stopped a key holder from sending a transfer without approval. The check proves that this payment carried a valid approval from the separate test account. For a cap the chain enforces, use the vault on `/buy`.
 
 ### Earlier signed testnet run
 
