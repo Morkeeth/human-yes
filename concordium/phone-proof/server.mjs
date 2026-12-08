@@ -44,9 +44,9 @@ function resolvePayee() {
   const script = `
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from concordium_trust import SellerCheck
+from concordium_trust import SellerCheck, payee_of
 v = SellerCheck().check(sys.argv[2])
-payee = (v.agent or {}).get('agent_wallet') or (v.agent or {}).get('owner_account')
+payee = payee_of(v.agent or {})
 print(json.dumps({'ok': bool(v.ok and payee), 'payee': payee, 'reasons': v.reasons}))
 `;
   const out = spawnSync('python3', ['-c', script, ROOT, seller], {

@@ -34,22 +34,29 @@ class RecordedRegistry:
         return copy.deepcopy(self.fixture[tool])
 
 
-def native_seller_case(fixture=None, buyer=None):
+def native_seller_case(fixture=None, buyer=None, reads=None):
     """Runs one recorded seller through the page check and the payment guard, offline.
 
     By default the seller is active, its card has no badge but matches the chain, and its owner identity
     is 2 of 3. Identity reads are answered per account from fx['credentials']; an account with no recorded
-    read stops the run. Returns the page report, the payment record and the dry-run calls the guard made."""
+    read stops the run. When reads is a dict, the accounts each path read are listed under 'page' and 'guard'.
+    Returns the page report, the payment record and the dry-run calls the guard made."""
     fx = fixture or json.loads(NATIVE_FIXTURE.read_text())
     amount, cap = fx['amount_micro_ccd'], fx['cap_micro_ccd']
 
-    def read(account):
+    reads = {} if reads is None else reads
+    reads.setdefault('page', [])
+    reads.setdefault('guard', [])
+
+    def read(account, path=None):
+        if path is not None:
+            reads[path].append(account)
         if account not in fx['credentials']:
             raise AssertionError('no recorded identity read for ' + str(account))
         return copy.deepcopy(fx['credentials'][account])
 
     page = ck.check_seller(fx['seller'], 'testnet', amount, cap, registry=RecordedRegistry(fx),
-                           identity=lambda account, network: read(account))
+                           identity=lambda account, network: read(account, 'page'))
     calls = []
 
     def recorded_dry_run(buyer, payee, micro, memo_hex):
@@ -58,7 +65,7 @@ def native_seller_case(fixture=None, buyer=None):
         rec.update(sender=buyer, receiver=payee, amount_micro_ccd=str(micro), memo_hex=memo_hex)
         return rec
 
-    guard = SellerCheck(registry=RecordedRegistry(fx), credentials=read)
+    guard = SellerCheck(registry=RecordedRegistry(fx), credentials=lambda account: read(account, 'guard'))
     buyer = buyer or json.loads(RECEIPT.read_text())['buyer']
     record = pay_seller('judge-native-no-badge', fx['seller'], amount, buyer, cap,
                         check=guard, runner=recorded_dry_run)

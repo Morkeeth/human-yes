@@ -150,6 +150,17 @@ class Report:
                 'checked_at': self.checked_at}
 
 
+def status_check(agent):
+    """The one registration rule, shared by the page and the payment guard: the agent must be Active."""
+    status, reason = agent.get('status'), agent.get('revocation_reason')
+    if status == 'Active':
+        return Check('Registered and active', True, 'Active in the Agent Registry.')
+    if status == 'Revoked':
+        return Check('Registered and active', False,
+                     'The owner revoked this agent%s.' % (': ' + reason if reason else ''))
+    return Check('Registered and active', False, 'Status is %s.' % status)
+
+
 def payee_of(agent):
     """The account a payment goes to: the agent wallet, or the owner when the agent names no wallet."""
     return agent.get('agent_wallet') or agent.get('owner_account')
@@ -243,12 +254,7 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
                                     'No agent with this id is registered on %s.' % network))
             return _decide(rep)
         rep.agent = agent
-        status = agent.get('status')
-        reason = agent.get('revocation_reason')
-        rep.checks.append(Check('Registered and active', status == 'Active',
-                                'Active in the Agent Registry.' if status == 'Active' else
-                                'The owner revoked this agent%s.' % (': ' + reason if reason else '')
-                                if status == 'Revoked' else 'Status is %s.' % status))
+        rep.checks.append(status_check(agent))
         rep.checks.append(card_check(registry, network, agent))
         rep.payee = payee_of(agent)
         if any(c.ok is not True for c in rep.checks):

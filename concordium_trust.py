@@ -10,8 +10,8 @@ Before an agent may pay a seller agent, Human Yes asks three questions:
    elsewhere, each backed by an identity provider, with encrypted identity shares
    held by anonymity revokers at a threshold of 2 or more?
 
-Questions 2 and 3 are decided by check.py's card_rule and identity_checks, the
-same functions the page uses, so the page and this guard cannot disagree.
+All three are decided by check.py's status_check, card_rule and identity_checks,
+the same functions the page uses. The payee is check.payee_of for both.
 
 If all three hold, the purchase may proceed under the owner's limits, and a
 sealed evidence file is kept. The file holds the registry record, the card hash
@@ -29,7 +29,7 @@ import re
 import subprocess
 import urllib.request
 
-from check import card_rule, identity_checks, payee_of
+from check import card_rule, identity_checks, payee_of, status_check
 
 MCP_URL = os.environ.get('CCD_REGISTRY_MCP', 'https://agent-registry-mcp.concordium.com/mcp')
 HELPER = Path(__file__).parent / 'concordium' / 'credential.mjs'
@@ -125,9 +125,9 @@ class SellerCheck:
             v.reasons.append('Seller agent is not registered.')
             return v
         v.agent = agent
-        if agent.get('status') != 'Active':
-            v.reasons.append(f"Seller agent is {agent.get('status')}"
-                             + (f": {agent['revocation_reason']}" if agent.get('revocation_reason') else '.'))
+        status = status_check(agent)
+        if not status.ok:
+            v.reasons.append(status.detail)
         try:
             badge = self.registry.call('check_badge', {'id': agent['token_address']}) or {}
         except (OSError, ValueError, KeyError) as exc:

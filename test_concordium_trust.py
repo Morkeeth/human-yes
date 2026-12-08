@@ -74,7 +74,7 @@ class SellerCheckTests(unittest.TestCase):
     def test_revoked_agent_is_refused(self):
         v = gate().check('ccd:testnet:11')
         self.assertFalse(v.ok)
-        self.assertIn('Revoked', ' '.join(v.reasons))
+        self.assertIn('revoked this agent', ' '.join(v.reasons))
 
     def test_card_that_does_not_match_the_chain_is_refused(self):
         # Token 0 is Active, but its card URL returns 404, so the hash differs.
@@ -189,9 +189,9 @@ class OwnerPayeeTests(unittest.TestCase):
     def split(self):
         return load('owner_payee_split_1300.json')
 
-    def run_both(self, fx):
+    def run_both(self, fx, reads=None):
         import judge
-        return judge.native_seller_case(fx)
+        return judge.native_seller_case(fx, reads=reads)
 
     def assert_agree(self, fx, want_pay):
         import check as ck
@@ -209,6 +209,29 @@ class OwnerPayeeTests(unittest.TestCase):
         self.assertEqual(rec['evidence']['payee_exhibit']['account'], payee)
         self.assertEqual(rec['evidence']['payee_exhibit']['revocation_threshold'], 1)
         self.assertEqual(rec['evidence']['exhibit']['revocation_threshold'], 2)
+
+    def test_valid_badge_owner_meets_threshold_payee_below_both_refuse(self):
+        # The reviewer's case at 7b04a1b: a valid badge, owner 2 of 3, a separate payee 1 of 3.
+        fx = self.split()
+        fx['check_badge'] = load('badge_1300.json')
+        self.assertIs(fx['check_badge']['badge_valid'], True)
+        owner, payee = fx['agent_of']['owner_account'], fx['agent_of']['agent_wallet']
+        reads = {}
+        import check as ck
+        page, rec, calls = self.run_both(fx, reads)
+        self.assertEqual(page.verdict, ck.REFUSE, page.summary)
+        self.assertEqual(rec['outcome'], 'refused', rec['reasons'])
+        self.assertEqual(calls, [])
+        self.assertEqual(reads['page'], [owner, payee])
+        self.assertEqual(reads['guard'], [owner, payee])
+
+    def test_revoked_seller_both_refuse(self):
+        fx = self.split()
+        payee = fx['agent_of']['agent_wallet']
+        fx['credentials'][payee]['credentials'][0]['revocation_threshold'] = 2
+        fx['agent_of']['status'] = 'Revoked'
+        _, rec, _ = self.assert_agree(fx, want_pay=False)
+        self.assertIn('revoked this agent', ' '.join(rec['reasons']))
 
     def test_owner_below_payee_meets_threshold_both_refuse(self):
         fx = self.split()
@@ -241,6 +264,8 @@ class OwnerPayeeTests(unittest.TestCase):
         import check as ck
         self.assertIs(ct.identity_checks, ck.identity_checks)
         self.assertIs(ct.card_rule, ck.card_rule)
+        self.assertIs(ct.status_check, ck.status_check)
+        self.assertIs(ct.payee_of, ck.payee_of)
         self.assertFalse(hasattr(ct, 'MIN_THRESHOLD'))
 
 
@@ -333,7 +358,7 @@ class PaymentTests(unittest.TestCase):
         self.assertFalse(rec['paid'])
         self.assertEqual(runner.calls, [])
         self.assertIsNone(rec['payment'])
-        self.assertIn('Revoked', ' '.join(rec['reasons']))
+        self.assertIn('revoked this agent', ' '.join(rec['reasons']))
 
     def test_over_cap_without_approval_needs_approval(self):
         rec, runner = pay(amount=1_000_001, cap=1_000_000)
@@ -716,7 +741,7 @@ class SignedPayTests(unittest.TestCase):
         rec, runner = signed_pay(seller='ccd:testnet:11', signed_runner=runner)
         self.assertFalse(rec['paid'])
         self.assertEqual(runner.calls, [])
-        self.assertIn('Revoked', ' '.join(rec['reasons']))
+        self.assertIn('revoked this agent', ' '.join(rec['reasons']))
 
     def test_finalized_wrong_receiver_is_not_paid(self):
         rec, _ = signed_pay(signed_runner=SignedFixtureRunner(tamper={'receiver': BUYER}))
