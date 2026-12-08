@@ -162,9 +162,20 @@ def status_check(agent):
     return Check('Registered and active', False, 'Status is %s.' % status)
 
 
+class MalformedRecord(TypeError, ValueError):
+    """A seller record field is present but unreadable. Both the page (TypeError) and the payment
+    guard (ValueError) treat it as CANNOT VERIFY, never as an absent field."""
+
+
 def payee_of(agent):
-    """The account a payment goes to: the agent wallet, or the owner when the agent names no wallet."""
-    return agent.get('agent_wallet') or agent.get('owner_account')
+    """The account a payment goes to: the agent wallet, or the owner when the agent names no wallet.
+    A wallet that is present but not a non-empty account string is unreadable, not absent."""
+    wallet = agent.get('agent_wallet')
+    if wallet is None:
+        return agent.get('owner_account')
+    if not isinstance(wallet, str) or not wallet.strip():
+        raise MalformedRecord('agent wallet')
+    return wallet
 
 
 def identity_rule(cred, account):
@@ -260,7 +271,7 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
             rep.checks.append(Check('Registered in the Agent Registry', False,
                                     'No agent with this id is registered on %s.' % network))
             return _decide(rep)
-        if not isinstance(agent.get('status'), str) or not agent['status']:
+        if not isinstance(agent.get('status'), str) or not agent['status'].strip():
             raise TypeError('agent status')
         rep.agent = agent
         rep.checks.append(status_check(agent))

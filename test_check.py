@@ -298,3 +298,21 @@ class Page(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MalformedFieldsTest(unittest.TestCase):
+    """Codex review 13, 8 Dec: a malformed wallet or a blank status must read as CANNOT VERIFY."""
+    def run_with(self, **kw):
+        return ck.check_seller('1391', 'testnet', 250_000, 1_000_000, FakeRegistry(agent(**kw)))
+
+    def test_malformed_wallet_cannot_verify(self):
+        for bad in ({}, [], '', '   ', 5):
+            self.assertEqual(self.run_with(agent_wallet=bad).verdict, ck.UNKNOWN, repr(bad))
+
+    def test_blank_status_cannot_verify(self):
+        for bad in (' ', '\t'):
+            self.assertEqual(self.run_with(status=bad).verdict, ck.UNKNOWN, repr(bad))
+
+    def test_absent_wallet_pays_owner(self):
+        a = agent(); a.pop('agent_wallet', None)
+        self.assertEqual(ck.payee_of(a), a['owner_account'])
