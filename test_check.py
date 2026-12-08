@@ -206,6 +206,8 @@ class Verdicts(unittest.TestCase):
         no_status = agent()
         no_status.pop('status')
         self.assertEqual(self.run_check(registry=FakeRegistry(no_status)).verdict, ck.UNKNOWN)
+        for bad in (None, {}, '', 3):
+            self.assertEqual(self.run_check(registry=FakeRegistry(agent(status=bad))).verdict, ck.UNKNOWN, bad)
 
     def test_node_down_cannot_verify(self):
         def down(account, network):

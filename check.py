@@ -260,7 +260,7 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
             rep.checks.append(Check('Registered in the Agent Registry', False,
                                     'No agent with this id is registered on %s.' % network))
             return _decide(rep)
-        if 'status' not in agent:
+        if not isinstance(agent.get('status'), str) or not agent['status']:
             raise TypeError('agent status')
         rep.agent = agent
         rep.checks.append(status_check(agent))
