@@ -196,6 +196,7 @@ BUY_CSS = """
 .approve pre,.receipt pre{white-space:pre-wrap;word-break:break-all;font:13px/1.5 ui-monospace,Menlo,monospace;margin:10px 0 14px}
 .receipt{margin-top:22px}.receipt a{color:var(--ink);font-weight:600}
 .decision{font:600 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--mute)}
+#vault-box{margin:0 0 22px}#vault-box .money{margin:10px 0 12px}#vault-box button{width:100%}
 """
 
 
@@ -215,6 +216,12 @@ def buy_page():
             '<li>Buy within your cap, then buy above it and approve.</li></ol>'
             '<button id="connect" class="connect" type="button">Connect wallet</button>'
             '<p id="accounts" class="accounts"></p>'
+            '<div id="vault-box" class="approve"><div class="decision">OPTIONAL · CAP ENFORCED BY THE CHAIN</div>'
+            '<p>Move test CCD into your own vault contract. Money leaves it only through a payment, and above the cap '
+            'only after the approver sends its own approve transaction. Without a vault, this app enforces the cap.</p>'
+            '<div class="money"><div><label for="deposit">Deposit, CCD</label><input id="deposit" value="5" inputmode="decimal"></div>'
+            '<div><label for="vault">Vault contract index</label><input id="vault" placeholder="none: app enforces the cap" autocomplete="off"></div></div>'
+            '<button id="create-vault" type="button">Create a vault from the buyer account</button></div>'
             '<form id="buy-form">'
             '<div class="row"><label for="seller">Seller agent on testnet: token id</label>'
             '<input id="seller" value="1391" autocomplete="off" required></div>'
@@ -225,7 +232,7 @@ def buy_page():
             '<button type="submit">Check seller and buy</button></form>'
             '<p id="status" class="status">You can check a seller now. Connect your wallet to buy.</p>'
             '<div id="approve-box" class="approve" hidden><div class="decision">HOLD FOR APPROVAL</div>'
-            '<p>Approver <code id="approver-name"></code> must sign this text in the wallet:</p>'
+            '<p>Approver <code id="approver-name"></code> approves this exact payment in the wallet:</p>'
             '<pre id="approval-text"></pre><button id="approve" type="button">Sign as approver, then send</button></div>'
             '<div id="receipt" class="receipt" hidden><div class="decision" id="decision"></div>'
             '<p><a id="receipt-link" target="_blank" rel="noopener noreferrer"></a></p>'
@@ -275,6 +282,9 @@ class Handler(BaseHTTPRequestHandler):
             if not q.get('seller'):
                 return self.send(400, json.dumps({'error': 'seller is required'}), 'application/json')
             return self.send(200, json.dumps(run(q).to_json(), indent=2), 'application/json')
+        if u.path == '/api/vault/config':
+            return self.send(200, json.dumps({'module_ref': wb.VAULT_MODULE_REF, 'schema': wb.VAULT_SCHEMA,
+                                               'contract': 'human_yes_cap'}), 'application/json')
         if u.path == '/buy':
             return self.send(200, buy_page(), 'text/html; charset=utf-8', BUY_CSP)
         if u.path in VENDOR:
@@ -289,7 +299,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        steps = {'/api/buy/prepare': 'prepare', '/api/buy/approve': 'approve', '/api/buy/confirm': 'confirm'}
+        steps = {'/api/buy/prepare': 'prepare', '/api/buy/approve': 'approve', '/api/buy/confirm': 'confirm',
+                 '/api/vault/created': 'vault_created', '/api/vault/info': 'vault_info',
+                 '/api/vault/prepare': 'vault_prepare', '/api/vault/confirm': 'vault_confirm',
+                 '/api/vault/tx': 'vault_tx'}
         if u.path not in steps:
             return self.send(404, json.dumps({'error': 'not found'}), 'application/json')
         if self.headers.get('origin') not in (None, 'http://127.0.0.1:%d' % PORT, 'http://localhost:%d' % PORT):
@@ -309,8 +322,18 @@ class Handler(BaseHTTPRequestHandler):
                                 body.get('approver') or '')
             elif steps[u.path] == 'approve':
                 out = b.approve(body.get('request_id'), body.get('approver'), body.get('signature'))
-            else:
+            elif steps[u.path] == 'confirm':
                 out = b.confirm(body.get('request_id'), body.get('tx_hash'))
+            elif steps[u.path] == 'vault_created':
+                out = b.vault_created(body.get('tx_hash'))
+            elif steps[u.path] == 'vault_tx':
+                out = b.vault_tx(body.get('tx_hash'))
+            elif steps[u.path] == 'vault_info':
+                out = b.vault_info(body.get('vault'))
+            elif steps[u.path] == 'vault_prepare':
+                out = b.prepare_vault(body.get('seller'), body.get('amount'), body.get('buyer'), body.get('vault'))
+            else:
+                out = b.confirm_vault(body.get('request_id'), body.get('tx_hash'))
         except wb.BuyError as exc:
             return self.send(400, json.dumps({'error': str(exc)}), 'application/json')
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

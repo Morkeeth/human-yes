@@ -6,9 +6,12 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AccountAddress, AccountTransactionType, CcdAmount, ConcordiumHdWallet, DataBlob, Transaction,
-  buildBasicAccountSigner, signMessage,
+  AccountAddress, AccountTransactionType, CcdAmount, ConcordiumHdWallet, ContractAddress, ContractName, DataBlob,
+  Energy, EntrypointName, ModuleReference, Parameter, ReceiveName, Transaction, buildBasicAccountSigner,
+  serializeInitContractParameters, serializeUpdateContractParameters, signMessage,
 } from '@concordium/web-sdk';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 
 //        node wallet_standin.mjs accounts | sign <account> <text file> | send <account> <payee> <micro CCD> <memo hex>
@@ -37,7 +40,44 @@ async function sendTransfer(from, payee, micro, memoHex) {
   return (await client.sendTransaction(await Transaction.signAndFinalize(tx, signer(credOf(from))))).toString();
 }
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SCHEMA = Buffer.from(readFileSync(join(HERE, '..', 'contract', 'concordium-out', 'schema.b64'), 'utf8').trim(), 'base64');
+const NAME = ContractName.fromString('human_yes_cap');
+
+async function submit(from, tx) {
+  return (await client.sendTransaction(await Transaction.signAndFinalize(tx, signer(credOf(from))))).toString();
+}
+
 const mode = process.argv[2];
+//        node wallet_standin.mjs params <init|entry> <json> | init <account> <module ref> <param hex> <deposit micro>
+//        node wallet_standin.mjs update <account> <index> <entry> <param hex>
+if (mode === 'params') {
+  const [entry, json] = process.argv.slice(3);
+  const value = JSON.parse(json);
+  const p = entry === 'init' ? serializeInitContractParameters(NAME, value, SCHEMA)
+    : serializeUpdateContractParameters(NAME, EntrypointName.fromString(entry), value, SCHEMA);
+  console.log(JSON.stringify({ hex: Parameter.toHexString(p) }));
+  process.exit(0);
+}
+if (mode === 'init') {
+  const [from, ref, paramHex, deposit] = process.argv.slice(3);
+  const sender = AccountAddress.fromBase58(from);
+  const { nonce } = await client.getNextAccountNonce(sender);
+  const tx = Transaction.initContract({ amount: CcdAmount.fromMicroCcd(BigInt(deposit)), moduleRef: ModuleReference.fromHexString(ref),
+    initName: NAME, param: Parameter.fromHexString(paramHex) }, Energy.create(4000)).addMetadata({ sender, nonce }).build();
+  console.log(JSON.stringify({ tx: await submit(from, tx) }));
+  process.exit(0);
+}
+if (mode === 'update') {
+  const [from, index, entry, paramHex] = process.argv.slice(3);
+  const sender = AccountAddress.fromBase58(from);
+  const { nonce } = await client.getNextAccountNonce(sender);
+  const tx = Transaction.updateContract({ amount: CcdAmount.zero(), address: ContractAddress.create(BigInt(index)),
+    receiveName: ReceiveName.create(NAME, EntrypointName.fromString(entry)), message: Parameter.fromHexString(paramHex) },
+  Energy.create(4000)).addMetadata({ sender, nonce }).build();
+  console.log(JSON.stringify({ tx: await submit(from, tx) }));
+  process.exit(0);
+}
 if (mode === 'accounts') {
   console.log(JSON.stringify([buyer, approver]));
   process.exit(0);

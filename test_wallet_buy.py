@@ -171,3 +171,68 @@ class PageTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VaultTests(unittest.TestCase):
+    """Vault mode with a recorded chain: the contract enforces the cap; the server checks what the chain logged."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.txs = {}
+        self.view = {'ok': True, 'index': '7', 'module_ref': wb.VAULT_MODULE_REF, 'name': 'init_human_yes_cap',
+                     'owner': BUYER, 'approver': TEST_APPROVER, 'cap_micro_ccd': '1000000', 'balance_micro_ccd': '5000000'}
+
+        def vault(cmd, arg):
+            if cmd == 'view':
+                return self.view if arg == '7' else {'ok': False}
+            return self.txs.get(arg, {'finalized': False})
+
+        self.buyer = wb.Buyer(receipts=self.tmp.name, check=gate(), dry_run=dry_run, clock=lambda: NOW, vault=vault)
+
+    def tearDown(self):
+        self.buyer.store.close()
+        self.tmp.cleanup()
+
+    def paid_tx(self, tx, req, sender=BUYER, over=False, amount=None, to=None):
+        amount = amount or req['amount_micro_ccd']
+        to = to or req['payee']
+        self.txs[tx] = {'finalized': True, 'type': 'update', 'sender': sender, 'events': [
+            {'tag': 'Updated', 'contract_index': '7', 'receive_name': 'human_yes_cap.pay', 'events': [
+                {'kind': 'Paid', 'to': to, 'amount_micro_ccd': amount, 'reference': req['params']['reference'],
+                 'over_cap': over}]},
+            {'tag': 'Transferred', 'from_index': '7', 'to': to, 'amount_micro_ccd': amount}]}
+
+    def test_cap_comes_from_the_vault_not_the_form(self):
+        req = self.buyer.prepare_vault('1346', '0.25', BUYER, '7')
+        self.assertEqual((req['decision'], req['cap_micro_ccd'], req['mode']), ('PAY', '1000000', 'vault'))
+        self.assertEqual(req['params']['to'], req['payee'])
+
+    def test_a_vault_owned_by_someone_else_or_another_contract_is_refused(self):
+        with self.assertRaises(wb.BuyError):
+            self.buyer.prepare_vault('1346', '0.25', TEST_APPROVER, '7')
+        self.view['module_ref'] = 'ff' * 32
+        with self.assertRaises(wb.BuyError):
+            self.buyer.prepare_vault('1346', '0.25', BUYER, '7')
+
+    def test_paid_only_when_the_chain_logged_this_exact_payment(self):
+        req = self.buyer.prepare_vault('1346', '0.25', BUYER, '7')
+        self.paid_tx('aa' * 32, req, amount='250001')
+        self.assertFalse(self.buyer.confirm_vault(req['request_id'], 'aa' * 32)['paid'])
+        self.paid_tx('bb' * 32, req, sender=TEST_APPROVER)
+        self.assertFalse(self.buyer.confirm_vault(req['request_id'], 'bb' * 32)['paid'])
+        self.paid_tx('cc' * 32, req)
+        receipt = self.buyer.confirm_vault(req['request_id'], 'cc' * 32)
+        self.assertTrue(receipt['paid'], receipt['problems'])
+        self.assertEqual(receipt['cap_enforced_by'], 'chain')
+
+    def test_over_cap_holds_with_the_vault_approver_and_binds_the_payment_hash(self):
+        req = self.buyer.prepare_vault('1346', '1.5', BUYER, '7')
+        self.assertEqual(req['decision'], 'HOLD FOR APPROVAL')
+        self.assertEqual(req['approver'], TEST_APPROVER)
+        self.assertEqual(req['params']['reference'], req['payment_hash'])
+        self.paid_tx('dd' * 32, req, over=True)
+        self.assertTrue(self.buyer.confirm_vault(req['request_id'], 'dd' * 32)['paid'])
+
+    def test_a_chain_rejection_is_not_paid(self):
+        req = self.buyer.prepare_vault('1346', '1.5', BUYER, '7')
+        self.txs['ee' * 32] = {'finalized': True, 'type': 'failed', 'sender': BUYER, 'reject': {'tag': 'RejectedReceive'}}
+        self.assertFalse(self.buyer.confirm_vault(req['request_id'], 'ee' * 32)['paid'])

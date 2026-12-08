@@ -33,6 +33,15 @@ EXPLORER = 'https://ccdexplorer.io/testnet/transaction/'
 ACCOUNT = re.compile(r'^[1-9A-HJ-NP-Za-km-z]{50}$')
 TX = re.compile(r'^[0-9a-f]{64}$')
 APPROVAL_MINUTES = 10
+VAULT_HELPER = ROOT / 'concordium' / 'vault.mjs'
+VAULT_MODULE_REF = 'b4b77b67ca3da44905fd4b2327dfc7ad77e161d27c9956d82de087dd3a643832'
+VAULT_SCHEMA = (ROOT / 'contract' / 'concordium-out' / 'schema.b64').read_text().strip()
+
+
+def vault_node(*args):
+    import subprocess
+    out = subprocess.run(['node', str(VAULT_HELPER), *args], capture_output=True, text=True, timeout=120, check=True)
+    return json.loads(out.stdout)
 
 
 class BuyError(ValueError):
@@ -83,13 +92,15 @@ def _account(raw, what):
 
 
 class Buyer:
-    def __init__(self, receipts=RECEIPTS, check=None, dry_run=None, verifier=None, reader=None, clock=None):
+    def __init__(self, receipts=RECEIPTS, check=None, dry_run=None, verifier=None, reader=None, clock=None,
+                 vault=None):
         self.receipts = Path(receipts)
         self.check = check or ct.SellerCheck()
         self.dry_run = dry_run or ct.dry_run_transfer
         self.verifier = verifier or ct.wallet_signature_ok
         self.reader = reader or ct.read_wallet_transfer
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.vault = vault or vault_node
         self.requests = {}
         self.lock = threading.Lock()
         self.store = ca.ApprovalStore(str(self.receipts / 'approvals.db'))
@@ -209,10 +220,134 @@ class Buyer:
             req['receipt'] = receipt
         return receipt
 
+    # Vault mode: the cap lives in the human_yes_cap contract, so the chain enforces it.
+
+    def vault_info(self, index):
+        index = str(index or '').strip()
+        if not index.isdigit():
+            raise BuyError('Vault must be a contract index.')
+        v = self.vault('view', index)
+        if not v.get('ok') or v.get('module_ref') != VAULT_MODULE_REF or v.get('name') != 'init_human_yes_cap':
+            raise BuyError('That contract is not a Human Yes vault.')
+        return v
+
+    def vault_created(self, tx_hash):
+        tx_hash = (tx_hash or '').strip().lower()
+        if not TX.match(tx_hash):
+            raise BuyError('Transaction hash must be 64 hex characters.')
+        r = self.vault('read', tx_hash)
+        if not r.get('finalized'):
+            raise BuyError('The vault transaction is not finalized yet. Try again in a few seconds.')
+        if r.get('type') != 'initContract' or r.get('module_ref') != VAULT_MODULE_REF:
+            raise BuyError('That transaction did not create a Human Yes vault: ' + str(r.get('reject') or r.get('type')))
+        v = self.vault_info(r['contract_index'])
+        if v['owner'] != r['sender']:
+            raise BuyError('The vault owner does not match the account that created it.')
+        return {'vault': r['contract_index'], 'owner': v['owner'], 'approver': v['approver'],
+                'cap_micro_ccd': v['cap_micro_ccd'], 'balance_micro_ccd': v['balance_micro_ccd'], 'tx': tx_hash}
+
+    def vault_tx(self, tx_hash):
+        """Whether a vault transaction finalized, and whether the chain rejected it."""
+        tx_hash = (tx_hash or '').strip().lower()
+        if not TX.match(tx_hash):
+            raise BuyError('Transaction hash must be 64 hex characters.')
+        r = self.vault('read', tx_hash)
+        return {'finalized': bool(r.get('finalized')), 'reject': r.get('reject'), 'sender': r.get('sender')}
+
+    def prepare_vault(self, seller, amount, buyer, vault_index):
+        seller = _seller_id(seller)
+        try:
+            amount_micro = ck.parse_ccd(str(amount), 'Amount')
+        except ValueError as exc:
+            raise BuyError(str(exc)) from exc
+        if amount_micro <= 0:
+            raise BuyError('Amount must be more than zero.')
+        buyer = _account(buyer, 'Buyer')
+        v = self.vault_info(vault_index)
+        if v['owner'] != buyer:
+            raise BuyError('This vault belongs to another account. Pay from the account that created it.')
+        cap_micro = int(v['cap_micro_ccd'])
+        request_id = 'hy-' + secrets.token_hex(6)
+        base = {'request_id': request_id, 'seller': seller, 'buyer': buyer, 'network': 'testnet', 'mode': 'vault',
+                'vault': v['index'], 'amount_micro_ccd': str(amount_micro), 'cap_micro_ccd': str(cap_micro)}
+        verdict = self.check.check(seller)
+        ev = ct.evidence_file(request_id, seller, amount_micro, 'agent payment', verdict, request_state='checked')
+        if not verdict.ok:
+            return {**base, 'decision': _refusal(verdict.reasons), 'reasons': verdict.reasons}
+        payee = ct.payee_of(verdict.agent)
+        req = {**base, 'payee': payee, 'guard': {'evidence': ev}, 'approval': None, 'memo_hex': None}
+        if amount_micro <= cap_micro:
+            req.update(decision='PAY', reference=ev['seal_sha256'])
+        else:
+            payment = ca.build_phone_payment(
+                buyer=buyer, payee=payee, seller=seller, amount_micro_ccd=amount_micro, reason='over cap vault purchase',
+                request_id=request_id,
+                expires_at=(self.clock() + timedelta(minutes=APPROVAL_MINUTES)).replace(microsecond=0).isoformat())
+            ph = ca.payment_hash(payment)
+            req.update(decision='HOLD FOR APPROVAL', approver=v['approver'], payment=payment, payment_hash=ph,
+                       reference=ph, approval_text=ca.approval_text(payment))
+        req['params'] = {'to': payee, 'amount': str(amount_micro), 'reference': req['reference']}
+        with self.lock:
+            self.requests[request_id] = req
+        return self.public(req)
+
+    def confirm_vault(self, request_id, tx_hash):
+        req = self._get(request_id)
+        if req.get('mode') != 'vault' or req['decision'] not in ('PAY', 'HOLD FOR APPROVAL'):
+            raise BuyError('This request is not a vault payment.')
+        tx_hash = (tx_hash or '').strip().lower()
+        if not TX.match(tx_hash):
+            raise BuyError('Transaction hash must be 64 hex characters.')
+        if req.get('receipt'):
+            if req['receipt']['tx'] == tx_hash:
+                return req['receipt']
+            raise BuyError('This request is already paid by another transaction.')
+        r = self.vault('read', tx_hash)
+        over = int(req['amount_micro_ccd']) > int(req['cap_micro_ccd'])
+        want = {'to': req['payee'], 'amount_micro_ccd': req['amount_micro_ccd'], 'reference': req['reference']}
+        problems = []
+        if not r.get('finalized'):
+            problems.append('The transaction is not finalized yet.')
+        elif r.get('reject'):
+            problems.append('Chain rejected the vault payment: ' + json.dumps(r['reject'])[:200])
+        else:
+            events = r.get('events') or []
+            paid = [x for e in events if e.get('tag') == 'Updated' and e.get('contract_index') == req['vault']
+                    and e.get('receive_name') == 'human_yes_cap.pay' for x in e.get('events', [])
+                    if x.get('kind') == 'Paid']
+            moved = [e for e in events if e.get('tag') == 'Transferred' and e.get('from_index') == req['vault']
+                     and e.get('to') == req['payee'] and e.get('amount_micro_ccd') == req['amount_micro_ccd']]
+            if r.get('sender') != req['buyer']:
+                problems.append('The vault payment was sent by another account.')
+            if not any({k: x.get(k) for k in want} == want and x.get('over_cap') == over for x in paid):
+                problems.append('The vault did not log this exact payment.')
+            if not moved:
+                problems.append('The vault did not transfer this amount to the payee.')
+        receipt = {
+            'format': 'humanyes.vault.purchase/1', 'network': 'testnet', 'paid': not problems,
+            'request_id': request_id, 'vault': req['vault'], 'vault_module_ref': VAULT_MODULE_REF,
+            'seller': req['seller'], 'buyer': req['buyer'], 'payee': req['payee'],
+            'amount_micro_ccd': req['amount_micro_ccd'], 'cap_micro_ccd': req['cap_micro_ccd'],
+            'decision': req['decision'], 'reference': req['reference'], 'cap_enforced_by': 'chain',
+            'tx': tx_hash, 'explorer': EXPLORER + tx_hash, 'chain': r, 'problems': problems,
+            'evidence_seal': req['guard']['evidence']['seal_sha256'], 'confirmed_at': self.clock().isoformat(),
+        }
+        if over:
+            receipt['approval'] = {'approver': req['approver'], 'approval_text': req['approval_text'],
+                                   'payment': {k: req['payment'][k] for k in ca.HASH_FIELDS},
+                                   'how': 'The approver sent the vault approve transaction for this reference.'}
+        if not problems:
+            self.receipts.mkdir(parents=True, exist_ok=True)
+            path = self.receipts / f'{request_id}.json'
+            path.write_text(json.dumps(receipt, indent=2) + '\n')
+            receipt['saved_to'] = str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+            req['receipt'] = receipt
+        return receipt
+
     @staticmethod
     def public(req):
         keys = ('request_id', 'decision', 'seller', 'buyer', 'payee', 'amount_micro_ccd', 'cap_micro_ccd',
-                'memo_hex', 'approver', 'approval_text', 'payment_hash')
+                'memo_hex', 'approver', 'approval_text', 'payment_hash', 'mode', 'vault', 'params')
         out = {k: req[k] for k in keys if req.get(k) is not None}
         out['reasons'] = req.get('reasons', [])
         if req.get('approval'):
