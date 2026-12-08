@@ -160,11 +160,36 @@ class Verdicts(unittest.TestCase):
 
             def call(self, tool, args):
                 return self.answer
-        for answer in ({'_error': 'timeout'}, {}, [], 'x'):
+        for answer in ({}, [], 'x'):
             rep = self.run_check(registry=Reg(answer))
             self.assertEqual(rep.verdict, ck.UNKNOWN, answer)
         rep = self.run_check(registry=Reg(None))
         self.assertEqual(rep.verdict, ck.REFUSE)
+
+    def test_a_tool_error_from_any_registry_call_is_an_outage(self):
+        import io
+        from unittest import mock
+
+        class Body(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        err = b'{"result": {"isError": true, "content": [{"type": "text", "text": "timeout"}]}}'
+        with mock.patch.object(ck.urllib.request, 'urlopen', lambda *a, **k: Body(err)):
+            for tool in ('agent_of', 'check_badge', 'verify_agent_card'):
+                with self.assertRaises(ck.Unreachable, msg=tool):
+                    ck.Registry(tries=1, sleep=lambda s: None).call(tool, {})
+
+    def test_badge_outage_cannot_verify(self):
+        class Reg(FakeRegistry):
+            def call(self, tool, args):
+                if tool == 'check_badge':
+                    raise ck.Unreachable('down')
+                return super().call(tool, args)
+        rep = self.run_check(registry=Reg(agent()))
+        self.assertEqual(rep.verdict, ck.UNKNOWN)
 
     def test_node_down_cannot_verify(self):
         def down(account, network):

@@ -66,7 +66,8 @@ class Registry:
                 if not result.get('isError'):
                     return json.loads(text)
                 if 'RPC' not in text and 'rpc' not in text:
-                    return {'_error': text[:300]}
+                    # A tool error is not an answer: the seller cannot be judged, so this is an outage.
+                    raise Unreachable('The Concordium Agent Registry returned an error (%s).' % text[:120])
                 last = text[:120]
             except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
                 last = type(exc).__name__
@@ -250,8 +251,6 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
     try:
         agent = registry.call(tool, {'network': network, **args})
         # The registry answers null for an unknown seller. Anything else that is not a record is an outage.
-        if isinstance(agent, dict) and agent.get('_error'):
-            raise Unreachable('The Concordium Agent Registry returned an error (%s).' % agent['_error'][:120])
         if agent is not None and (not isinstance(agent, dict) or not agent):
             raise TypeError('agent record')
         if agent is None:
