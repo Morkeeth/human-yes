@@ -68,7 +68,7 @@ class Registry:
                 if 'RPC' not in text and 'rpc' not in text:
                     return {'_error': text[:300]}
                 last = text[:120]
-            except (OSError, ValueError, KeyError) as exc:
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
                 last = type(exc).__name__
             if attempt + 1 < self.tries:
                 self.sleep(2 * (attempt + 1))

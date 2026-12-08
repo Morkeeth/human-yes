@@ -139,6 +139,20 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(ck.EXIT[rep.verdict], 3)
         self.assertIn('Do not pay', rep.summary)
 
+    def test_empty_registry_answer_is_unreachable_not_a_crash(self):
+        import io
+        from unittest import mock
+
+        class Body(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        with mock.patch.object(ck.urllib.request, 'urlopen', lambda *a, **k: Body(b'{"result": {"content": []}}')):
+            with self.assertRaises(ck.Unreachable):
+                ck.Registry(tries=1, sleep=lambda s: None).call('get_agent', {})
+
     def test_node_down_cannot_verify(self):
         def down(account, network):
             raise ck.Unreachable('The public testnet node did not answer the identity read. Try again.')
