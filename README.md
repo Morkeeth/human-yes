@@ -2,6 +2,23 @@
 
 **A buying agent checks who it’s paying before it spends. Over budget, it waits for approval of that exact payment.**
 
+## Buy from a seller with your own wallet (testnet, about 3 minutes)
+
+You need Python 3.11+, Node.js 20+ and [Concordium Wallet for Web](https://chromewebstore.google.com/detail/concordium-wallet/mnnkpffndmickbiakofclnpoiajlegmg) set to **Testnet** with two accounts: a buyer and an approver. Give each account test CCD with the wallet's Request CCD button ([Concordium docs](https://docs.concordium.com/en/mainnet/docs/plt/setup-guide/request-ccd.html)).
+
+```sh
+git clone https://github.com/Morkeeth/human-yes.git
+cd human-yes
+(cd concordium && npm ci)
+python3 app.py          # then open http://127.0.0.1:8402/buy
+```
+
+1. Connect the wallet and allow both accounts. The page fills in the buyer and the approver.
+2. Buy 0.25 CCD from seller 1391 with a 1 CCD cap. Human Yes checks the seller on chain and your wallet asks you to send the exact transfer. The page reads the finalized transfer back from the chain and shows **Paid and settled**, with an explorer link.
+3. Change the payment to 1.5 CCD. The page shows **HOLD FOR APPROVAL** and the approval text: amount, seller, payee account, buyer, request and expiry. Sign it with the approver account, then send from the buyer. The memo on chain commits to that signature.
+
+The page holds no keys. Your wallet signs, and nothing counts as paid until the chain's own record matches the sender, payee, amount and memo. Each purchase saves a receipt in `receipts/`. A different approver account, a changed amount or payee, an expired approval or a reused approval is refused. Any testnet seller id works in the seller field.
+
 ## Check any seller before your agent pays it
 
 For teams that let AI agents buy data, reports or API calls from other agents on Concordium. You need Python 3.11+ and Node.js 20+. No wallet, no keys, nothing is sent.
@@ -46,7 +63,7 @@ python3 judge.py
 
 **What this proves:** the payment controls work on Concordium testnet.
 
-**What this does not prove:** that a real person approved the payment. The approver is a **script-held test key** on a separate account, and it was held on the same machine as the buyer key. A real person's wallet is the next milestone.
+**What this does not prove:** that a person approved the recorded payment. That receipt's approver is a **script-held test key** on a separate account, held on the same machine as the buyer key. For an approval signed in a real wallet, run the purchase at the top of this page.
 
 Built for the [Concordium Trusted Agents Hackathon](https://www.encodeclub.com/programmes/concordium-trusted-agents-hackathon). The prototype checks registered sellers and settles in native CCD on testnet. The [1:43 demo video](https://github.com/Morkeeth/human-yes/releases/download/concordium-demo-v1/human-yes-concordium-demo.mp4) was recorded before the approval check below was added.
 
@@ -89,7 +106,7 @@ A procurement agent buying a vendor report has two decisions to make. Is this se
 
 ## Prototype scope and path to mainnet
 
-The buyer, test approver and sellers are separate testnet accounts created from one test identity. The approver key and the buyer key were held on the same machine. The proof demonstrates the payment controls with a test signer. Mainnet needs a buyer-controlled wallet on a separate device, independent custody and end-to-end verification of a real wallet approval.
+The recorded proof used a buyer, a test approver and sellers that are separate testnet accounts created from one test identity, with the approver key and the buyer key on the same machine. The `/buy` page replaces the test key: the approver signs in their own Concordium wallet, and the server verifies that signature against the approver's keys on chain. If one person holds both accounts in one wallet, the separation is between accounts, not people. Mainnet needs the approver on a separate device with independent custody.
 
 The first pilot would give a procurement platform a small set of opted-in report sellers. It would start with a per-purchase cap, a designated approver for exceptions and a record of each payment and refusal. After validating reconciliation and approval latency in that pilot, the team would evaluate settlement in a regulated stablecoin PLT. The prototype settles in CCD.
 
