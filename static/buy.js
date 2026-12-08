@@ -224,6 +224,10 @@
       say('Sign the approval in your wallet with the approver account.');
       const signature = await wallet.signMessage(r.approver, r.approval_text);
       const out = await post('/api/buy/approve', { request_id: r.request_id, approver: r.approver, signature });
+      if (out.decision === 'CANNOT VERIFY') {
+        say('Cannot verify the seller now, so nothing was paid: ' + out.reasons.join(' '), 'bad');
+        return;
+      }
       if (out.decision === 'REFUSE') {
         say('Approval refused: ' + out.reasons.join(' '), 'bad');
         return;

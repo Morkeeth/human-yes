@@ -799,3 +799,16 @@ class UnreadableRecordTests(unittest.TestCase):
             v = self.check_with(status=bad)
             self.assertFalse(v.ok, repr(bad))
             self.assertTrue(any(r.startswith('Could not verify') for r in v.reasons), (bad, v.reasons))
+
+
+class UnreadableRegistryAnswerTests(unittest.TestCase):
+    """Codex review 15: a registry answer that is not a record reads as CANNOT VERIFY, null means unregistered."""
+    def test_non_record_answers(self):
+        for bad in ({}, [], ['x'], 'x'):
+            v = gate(registry=FixtureRegistry({'agent_of_1346': bad})).check('ccd:testnet:1346')
+            self.assertFalse(v.ok, repr(bad))
+            self.assertTrue(any(r.startswith('Could not verify') for r in v.reasons), (bad, v.reasons))
+
+    def test_null_is_unregistered(self):
+        v = gate(registry=FixtureRegistry({'agent_of_1346': None})).check('ccd:testnet:1346')
+        self.assertIn('Seller agent is not registered.', v.reasons)

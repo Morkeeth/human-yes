@@ -172,7 +172,7 @@ class Buyer:
         if rec['outcome'] != 'simulated':
             reasons = [REASONS.get(r, r) for r in rec['reasons']]
             req['last_refusal'] = reasons
-            return {**self.public(req), 'decision': 'REFUSE', 'reasons': reasons}
+            return {**self.public(req), 'decision': _refusal(rec['reasons']), 'reasons': reasons}
         if rec['payment']['payee_expected'] != req['payee']:
             raise BuyError('The seller changed its payee after the approval text was shown. Start again.')
         req.update(memo_hex=rec['payment']['memo_expected_hex'], guard=rec,

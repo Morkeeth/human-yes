@@ -121,8 +121,12 @@ class SellerCheck:
         except (OSError, ValueError, KeyError) as exc:
             v.reasons.append('Could not verify seller on testnet: ' + type(exc).__name__)
             return v
-        if not agent:
+        # The registry answers null for an unknown seller. Any other non-record is unreadable, as check.py reads it.
+        if agent is None:
             v.reasons.append('Seller agent is not registered.')
+            return v
+        if not isinstance(agent, dict) or not agent:
+            v.reasons.append('Could not verify seller on testnet: unreadable agent record')
             return v
         v.agent = agent
         if not isinstance(agent.get('status'), str) or not agent['status'].strip():
