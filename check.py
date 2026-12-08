@@ -226,7 +226,10 @@ def card_rule(badge, read_anchor):
 
 def card_check(registry, network, agent):
     """Reads the badge and, for a card with no badge, the on-chain anchor, then applies card_rule."""
-    badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']}) or {}
+    badge = registry.call('check_badge', {'network': network, 'id': agent['token_address']})
+    # A real answer says whether the badge is valid or lists its issues; anything else cannot be judged.
+    if not isinstance(badge, dict) or ('badge_valid' not in badge and not isinstance(badge.get('issues'), list)):
+        raise TypeError('badge answer')
     ok, detail, _ = card_rule(badge, lambda: registry.call('verify_agent_card', {
         'network': network, 'token_id': agent.get('token_id_u64', agent.get('token_id'))}))
     return Check('Agent card matches the chain', ok, detail)
@@ -257,6 +260,8 @@ def check_seller(seller, network='testnet', amount_micro=0, cap_micro=1_000_000,
             rep.checks.append(Check('Registered in the Agent Registry', False,
                                     'No agent with this id is registered on %s.' % network))
             return _decide(rep)
+        if 'status' not in agent:
+            raise TypeError('agent status')
         rep.agent = agent
         rep.checks.append(status_check(agent))
         rep.checks.append(card_check(registry, network, agent))

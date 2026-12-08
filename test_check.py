@@ -191,6 +191,22 @@ class Verdicts(unittest.TestCase):
         rep = self.run_check(registry=Reg(agent()))
         self.assertEqual(rep.verdict, ck.UNKNOWN)
 
+    def test_unreadable_badge_or_missing_status_cannot_verify(self):
+        class Reg(FakeRegistry):
+            def __init__(self, a, badge):
+                super().__init__(a)
+                self.badge = badge
+
+            def call(self, tool, args):
+                if tool == 'check_badge':
+                    return self.badge
+                return super().call(tool, args)
+        for badge in (None, {}, [], {'agent_uri': 'x'}):
+            self.assertEqual(self.run_check(registry=Reg(agent(), badge)).verdict, ck.UNKNOWN, badge)
+        no_status = agent()
+        no_status.pop('status')
+        self.assertEqual(self.run_check(registry=FakeRegistry(no_status)).verdict, ck.UNKNOWN)
+
     def test_node_down_cannot_verify(self):
         def down(account, network):
             raise ck.Unreachable('The public testnet node did not answer the identity read. Try again.')
