@@ -29,7 +29,7 @@ import re
 import subprocess
 import urllib.request
 
-from check import card_rule, identity_checks, payee_of, status_check
+from check import MalformedRecord, card_rule, identity_checks, payee_of, status_check
 
 MCP_URL = os.environ.get('CCD_REGISTRY_MCP', 'https://agent-registry-mcp.concordium.com/mcp')
 HELPER = Path(__file__).parent / 'concordium' / 'credential.mjs'
@@ -125,6 +125,9 @@ class SellerCheck:
             v.reasons.append('Seller agent is not registered.')
             return v
         v.agent = agent
+        if not isinstance(agent.get('status'), str) or not agent['status'].strip():
+            v.reasons.append('Could not verify seller on testnet: unreadable status')
+            return v
         status = status_check(agent)
         if not status.ok:
             v.reasons.append(status.detail)
@@ -150,6 +153,9 @@ class SellerCheck:
             v.reasons.append(detail)
         try:
             (owner, _, owner_cred), (payee, payee_account, payee_cred) = identity_checks(agent, self.credentials)
+        except MalformedRecord:
+            v.reasons.append('Could not verify seller on testnet: unreadable agent wallet')
+            return v
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             v.reasons.append('Could not read the owner or payee identity on testnet: ' + type(exc).__name__)
             return v

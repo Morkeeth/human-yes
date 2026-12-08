@@ -169,10 +169,11 @@ class MalformedRecord(TypeError, ValueError):
 
 def payee_of(agent):
     """The account a payment goes to: the agent wallet, or the owner when the agent names no wallet.
-    A wallet that is present but not a non-empty account string is unreadable, not absent."""
-    wallet = agent.get('agent_wallet')
-    if wallet is None:
+    Only a record with no agent_wallet key pays the owner. A wallet that is present but not a
+    non-empty account string (null included) is unreadable, not absent, so nothing is paid."""
+    if 'agent_wallet' not in agent:
         return agent.get('owner_account')
+    wallet = agent['agent_wallet']
     if not isinstance(wallet, str) or not wallet.strip():
         raise MalformedRecord('agent wallet')
     return wallet

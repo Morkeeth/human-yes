@@ -306,7 +306,7 @@ class MalformedFieldsTest(unittest.TestCase):
         return ck.check_seller('1391', 'testnet', 250_000, 1_000_000, FakeRegistry(agent(**kw)))
 
     def test_malformed_wallet_cannot_verify(self):
-        for bad in ({}, [], '', '   ', 5):
+        for bad in ({}, [], '', '   ', 5, None):
             self.assertEqual(self.run_with(agent_wallet=bad).verdict, ck.UNKNOWN, repr(bad))
 
     def test_blank_status_cannot_verify(self):

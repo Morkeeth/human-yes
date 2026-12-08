@@ -779,3 +779,23 @@ class LivePaymentTests(unittest.TestCase):
         # Compare what the node executed to the payee recorded in the published approval.
         self.assertEqual(rec['payment']['receiver'], approved_payment['payee'])
         self.assertEqual(rec['payment']['amount_micro_ccd'], '250000')
+
+
+class UnreadableRecordTests(unittest.TestCase):
+    """Codex review 14, 8 Dec: the guard reads an unreadable record as CANNOT VERIFY and never pays."""
+    def check_with(self, **fields):
+        rec = load('agent_of_1346.json')
+        rec.update(fields)
+        return gate(registry=FixtureRegistry({'agent_of_1346': rec})).check('ccd:testnet:1346')
+
+    def test_unreadable_wallet_is_not_paid(self):
+        for bad in (None, {}, '', '  '):
+            v = self.check_with(agent_wallet=bad)
+            self.assertFalse(v.ok, repr(bad))
+            self.assertTrue(any(r.startswith('Could not verify') for r in v.reasons), (bad, v.reasons))
+
+    def test_blank_status_is_cannot_verify(self):
+        for bad in (' ', '\t', None):
+            v = self.check_with(status=bad)
+            self.assertFalse(v.ok, repr(bad))
+            self.assertTrue(any(r.startswith('Could not verify') for r in v.reasons), (bad, v.reasons))
