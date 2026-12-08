@@ -1,0 +1,19 @@
+[package]
+name = "human_yes_cap"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A buyer's CCD vault: payments above the cap need the named approver's own on-chain approval."
+
+[dependencies]
+concordium-std = "11"
+
+[dev-dependencies]
+concordium-smart-contract-testing = "5"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1

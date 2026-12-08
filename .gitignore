@@ -7,3 +7,4 @@ concordium/phone-proof/receipts/
 .env
 .venv/
 receipts/
+contract/target/
