@@ -34,7 +34,7 @@ ACCOUNT = re.compile(r'^[1-9A-HJ-NP-Za-km-z]{50}$')
 TX = re.compile(r'^[0-9a-f]{64}$')
 APPROVAL_MINUTES = 10
 VAULT_HELPER = ROOT / 'concordium' / 'vault.mjs'
-VAULT_MODULE_REF = 'b4b77b67ca3da44905fd4b2327dfc7ad77e161d27c9956d82de087dd3a643832'
+VAULT_MODULE_REF = 'addfe9174914f2a41a22c171e525e7cc6992816dc5908ab1149afeb62bccf42b'
 VAULT_SCHEMA = (ROOT / 'contract' / 'concordium-out' / 'schema.b64').read_text().strip()
 
 
@@ -62,7 +62,6 @@ def _seller_id(raw):
     raise BuyError('Seller must be a testnet token id, like 1391. Wallet purchases run on testnet only.')
 
 
-B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 REASONS = {
     'missing_signature': 'The wallet returned no signature.',
     'wrong_approver': 'The signature is not from the approver named for this payment.',
@@ -74,14 +73,9 @@ REASONS = {
 }
 
 
-def _base58check_ok(text):
-    n = 0
-    for ch in text:
-        n = n * 58 + B58.index(ch)
-    raw = n.to_bytes(37, 'big') if n < 1 << 296 else b''
-    if len(raw) != 37 or raw[0] != 1:
-        return False
-    return hashlib.sha256(hashlib.sha256(raw[:33]).digest()).digest()[:4] == raw[33:]
+same_account = ca.same_account
+signature_shape_ok = ca.signature_shape_ok
+_base58check_ok = ca.base58check_ok
 
 
 def _account(raw, what):
@@ -135,8 +129,8 @@ class Buyer:
                    'memo_hex': rec['payment']['memo_expected_hex'], 'guard': rec, 'approval': None}
         else:
             approver = _account(approver, 'Approver')
-            if approver == buyer:
-                raise BuyError('The approver must be a different account from the buyer.')
+            if same_account(approver, buyer):
+                raise BuyError('The approver must be a different account from the buyer, not an alias of it.')
             v = self.check.check(seller)
             if not v.ok:
                 return {**base, 'decision': _refusal(v.reasons), 'reasons': v.reasons}
@@ -157,8 +151,8 @@ class Buyer:
             raise BuyError('This request does not need approval.')
         if req['memo_hex']:
             return self.public(req)  # already approved; the buyer can retry the send
-        if not isinstance(signature, dict):
-            raise BuyError('The wallet returned no signature.')
+        if not signature_shape_ok(signature):
+            raise BuyError('The wallet returned no valid signature.')
         approval = {'method': 'wallet_approver', 'store': self.store, 'allowed_approver': req['approver'],
                     'signature_verifier': self.verifier,
                     'payment': {'approval_nonce': req['payment']['approval_nonce'],
@@ -207,6 +201,12 @@ class Buyer:
                              ('amount_micro_ccd', req['amount_micro_ccd']), ('memo_hex', req['memo_hex'])):
             if res.get('finalized') and not res.get('reject') and res.get(field_) != want:
                 problems.append(f'Chain reports a different {field_} than this request.')
+        if req.get('payment') and res.get('finalized') and not res.get('reject'):
+            bt = res.get('block_time')
+            if not bt:
+                problems.append('Could not read the block time to check the approval expiry.')
+            elif ca._parse_time(bt) > ca._parse_time(req['payment']['expires_at']):
+                problems.append('The transfer landed after the approval expired.')
         paid = not problems
         receipt = {
             'format': 'humanyes.wallet.purchase/1', 'network': 'testnet', 'paid': paid,
@@ -234,6 +234,7 @@ class Buyer:
         index = str(index or '').strip()
         if not index.isdigit():
             raise BuyError('Vault must be a contract index.')
+        index = str(int(index))
         v = self.vault('view', index)
         if not v.get('ok') or v.get('module_ref') != VAULT_MODULE_REF or v.get('name') != 'init_human_yes_cap':
             raise BuyError('That contract is not a Human Yes vault.')
@@ -272,12 +273,12 @@ class Buyer:
             raise BuyError('Amount must be more than zero.')
         buyer = _account(buyer, 'Buyer')
         v = self.vault_info(vault_index)
-        if v['owner'] != buyer:
+        if not same_account(v['owner'], buyer):
             raise BuyError('This vault belongs to another account. Pay from the account that created it.')
         cap_micro = int(v['cap_micro_ccd'])
         request_id = 'hy-' + secrets.token_hex(6)
         base = {'request_id': request_id, 'seller': seller, 'buyer': buyer, 'network': 'testnet', 'mode': 'vault',
-                'vault': v['index'], 'amount_micro_ccd': str(amount_micro), 'cap_micro_ccd': str(cap_micro)}
+                'vault': str(int(v['index'])), 'amount_micro_ccd': str(amount_micro), 'cap_micro_ccd': str(cap_micro)}
         verdict = self.check.check(seller)
         ev = ct.evidence_file(request_id, seller, amount_micro, 'agent payment', verdict, request_state='checked')
         if not verdict.ok:
@@ -292,8 +293,10 @@ class Buyer:
                 request_id=request_id,
                 expires_at=(self.clock() + timedelta(minutes=APPROVAL_MINUTES)).replace(microsecond=0).isoformat())
             ph = ca.payment_hash(payment)
+            # The vault contract does not check expiry, so its approval text does not show one.
+            text = '\n'.join(line for line in ca.approval_text(payment).split('\n') if not line.startswith('Expires:'))
             req.update(decision='HOLD FOR APPROVAL', approver=v['approver'], payment=payment, payment_hash=ph,
-                       reference=ph, approval_text=ca.approval_text(payment))
+                       reference=ph, approval_text=text + '\nApprove by sending the vault approve transaction.')
         req['params'] = {'to': payee, 'amount': str(amount_micro), 'reference': req['reference']}
         with self.lock:
             self.requests[request_id] = req
@@ -325,7 +328,7 @@ class Buyer:
                     if x.get('kind') == 'Paid']
             moved = [e for e in events if e.get('tag') == 'Transferred' and e.get('from_index') == req['vault']
                      and e.get('to') == req['payee'] and e.get('amount_micro_ccd') == req['amount_micro_ccd']]
-            if r.get('sender') != req['buyer']:
+            if not same_account(r.get('sender') or '', req['buyer']):
                 problems.append('The vault payment was sent by another account.')
             if not any({k: x.get(k) for k in want} == want and x.get('over_cap') == over for x in paid):
                 problems.append('The vault did not log this exact payment.')

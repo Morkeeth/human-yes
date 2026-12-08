@@ -101,7 +101,7 @@ const t0 = Date.now();
 const log = (step, extra = {}) => console.log(JSON.stringify({ at_s: ((Date.now() - t0) / 1000).toFixed(2), step, ...extra }));
 
 async function post(path, body) {
-  const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
   const out = await r.json();
   if (!r.ok) throw new Error(`${path}: ${out.error}`);
   return out;

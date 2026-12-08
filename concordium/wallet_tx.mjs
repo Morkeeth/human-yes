@@ -35,7 +35,13 @@ if (cmd === 'verify') {
   if (!/^[0-9a-f]{64}$/i.test(hash ?? '')) usage();
   const txHash = TransactionHash.fromHexString(hash.toLowerCase());
   const read = readTransfer(await waitForFinal(() => client.getBlockItemStatus(txHash), { attempts: 15 }));
-  console.log(JSON.stringify({ mode: 'wallet', tx_hash: hash.toLowerCase(), ...read }));
+  // The block's slot time, so an approval's expiry can be checked against when the transfer actually landed.
+  let block_time = null;
+  if (read.block_hash) {
+    const { BlockHash } = await import('@concordium/web-sdk');
+    block_time = (await client.getBlockInfo(BlockHash.fromHexString(read.block_hash))).blockSlotTime.toISOString();
+  }
+  console.log(JSON.stringify({ mode: 'wallet', tx_hash: hash.toLowerCase(), ...read, block_time }));
 } else {
   usage();
 }

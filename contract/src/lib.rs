@@ -70,10 +70,16 @@ impl From<TransferError> for Error {
     fn from(_: TransferError) -> Self { Error::Transfer }
 }
 
+/// The sender is this account or one of its aliases.
+fn is_account(sender: Address, account: &AccountAddress) -> bool {
+    matches!(sender, Address::Account(a) if a.is_alias(account))
+}
+
 #[init(contract = "human_yes_cap", parameter = "InitParams", event = "Event", error = "Error", payable)]
 fn init(ctx: &InitContext, state_builder: &mut StateBuilder, _amount: Amount) -> Result<State, Error> {
     let p: InitParams = ctx.parameter_cursor().get()?;
-    if p.approver == ctx.init_origin() {
+    // Aliases of one account share their first 29 bytes; an alias of the owner cannot approve.
+    if p.approver.is_alias(&ctx.init_origin()) {
         return Err(Error::ApproverIsOwner);
     }
     Ok(State {
@@ -93,7 +99,7 @@ fn deposit(_ctx: &ReceiveContext, _host: &Host<State>, _amount: Amount) -> Recei
 #[receive(contract = "human_yes_cap", name = "approve", parameter = "Payment", error = "Error", mutable, enable_logger)]
 fn approve(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> Result<(), Error> {
     let p: Payment = ctx.parameter_cursor().get()?;
-    if ctx.sender() != Address::Account(host.state().approver) {
+    if !is_account(ctx.sender(), &host.state().approver) {
         return Err(Error::NotApprover);
     }
     if host.state().used.contains(&p.reference) {
@@ -108,7 +114,7 @@ fn approve(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) ->
 #[receive(contract = "human_yes_cap", name = "pay", parameter = "Payment", error = "Error", mutable, enable_logger)]
 fn pay(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> Result<(), Error> {
     let p: Payment = ctx.parameter_cursor().get()?;
-    if ctx.sender() != Address::Account(host.state().owner) {
+    if !is_account(ctx.sender(), &host.state().owner) {
         return Err(Error::NotOwner);
     }
     if p.amount == Amount::zero() {

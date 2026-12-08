@@ -23,12 +23,27 @@ class FakeChain:
     def __init__(self):
         self.sent = {}
 
-    def send(self, tx, sender, receiver, amount, memo_hex):
+    def send(self, tx, sender, receiver, amount, memo_hex, block_time='2026-12-08T12:01:00+00:00'):
         self.sent[tx] = {'finalized': True, 'reject': None, 'sender': sender, 'receiver': receiver,
-                         'amount_micro_ccd': str(amount), 'memo_hex': memo_hex}
+                         'amount_micro_ccd': str(amount), 'memo_hex': memo_hex, 'block_time': block_time}
 
     def read(self, tx):
         return self.sent.get(tx, {'finalized': False, 'reject': None})
+
+
+def _alias(address):
+    """Another alias of the same account: change the last 3 bytes and re-encode with a fresh checksum."""
+    import hashlib
+    raw = bytearray(ca._decode(address))
+    raw[30:33] = bytes([7, 7, 7])
+    body = bytes(raw[:33])
+    full = body + hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4]
+    n = int.from_bytes(full, 'big')
+    out = ''
+    while n:
+        n, r = divmod(n, 58)
+        out = ca.B58[r] + out
+    return out
 
 
 class WalletBuyTests(unittest.TestCase):
@@ -105,6 +120,27 @@ class WalletBuyTests(unittest.TestCase):
         self.assertTrue(receipt['paid'], receipt['problems'])
         self.assertEqual(receipt['approval']['approver'], TEST_APPROVER)
         self.assertEqual(receipt['approval']['label'], ca.WALLET_APPROVER_LABEL)
+
+    def test_a_transfer_that_lands_after_the_approval_expired_is_not_paid(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        out = self.buyer.approve(req['request_id'], TEST_APPROVER, SIG)
+        self.chain.send('ac' * 32, BUYER, req['payee'], 1500000, out['memo_hex'], block_time='2026-12-08T12:10:01+00:00')
+        receipt = self.buyer.confirm(req['request_id'], 'ac' * 32)
+        self.assertFalse(receipt['paid'])
+        self.assertIn('after the approval expired', ' '.join(receipt['problems']))
+
+    def test_an_alias_of_the_buyer_cannot_be_the_approver(self):
+        alias = ca.B58 and _alias(BUYER)
+        self.assertTrue(ca.same_account(alias, BUYER))
+        with self.assertRaises(wb.BuyError):
+            self.buyer.prepare('1346', '1.5', '1', BUYER, alias)
+
+    def test_signature_maps_with_non_canonical_or_repeated_indices_are_refused(self):
+        req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
+        for bad in ({'0': {'0': 'ab' * 64, '00': 'ab' * 64}}, {'00': {'0': 'ab' * 64}}, {'0': {' 0': 'ab' * 64}},
+                    {'0': {'0': 'AB' * 64}}, {'0': {'0': 'ab' * 63}}, {}, 'x'):
+            with self.assertRaises(wb.BuyError, msg=bad):
+                self.buyer.approve(req['request_id'], TEST_APPROVER, bad)
 
     def test_approving_twice_returns_the_same_memo_so_a_rejected_wallet_prompt_can_retry(self):
         req = self.buyer.prepare('1346', '1.5', '1', BUYER, TEST_APPROVER)
@@ -216,6 +252,11 @@ class VaultTests(unittest.TestCase):
                 {'kind': 'Paid', 'to': to, 'amount_micro_ccd': amount, 'reference': req['params']['reference'],
                  'over_cap': over}]},
             {'tag': 'Transferred', 'from_index': '7', 'to': to, 'amount_micro_ccd': amount}]}
+
+    def test_vault_index_is_normalized_and_vault_text_shows_no_expiry(self):
+        req = self.buyer.prepare_vault('1346', '1.5', BUYER, '007')
+        self.assertEqual(req['vault'], '7')
+        self.assertNotIn('Expires', req['approval_text'])
 
     def test_cap_comes_from_the_vault_not_the_form(self):
         req = self.buyer.prepare_vault('1346', '0.25', BUYER, '7')

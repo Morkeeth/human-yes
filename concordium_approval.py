@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import re
 import secrets
 import sqlite3
 from datetime import datetime, timezone
@@ -39,6 +40,46 @@ HASH_FIELDS = (
     'approval_nonce',
     'expires_at',
 )
+
+
+B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+
+
+def _decode(text):
+    n = 0
+    for ch in text:
+        n = n * 58 + B58.index(ch)
+    return n.to_bytes(37, 'big') if n < 1 << 296 else b''
+
+
+def base58check_ok(text):
+    raw = _decode(text)
+    if len(raw) != 37 or raw[0] != 1:
+        return False
+    return hashlib.sha256(hashlib.sha256(raw[:33]).digest()).digest()[:4] == raw[33:]
+
+
+def same_account(a, b):
+    """Aliases of one Concordium account share the first 29 bytes of the address."""
+    return _decode(a)[1:30] == _decode(b)[1:30]
+
+
+def signature_shape_ok(sig):
+    """A wallet signature map: canonical decimal credential and key indices, one entry each, 64-byte hex values."""
+    if not isinstance(sig, dict) or not sig:
+        return False
+    for cred, keys in sig.items():
+        if not (isinstance(cred, str) and re.fullmatch(r'0|[1-9]\d{0,2}', cred)) or int(cred) > 255:
+            return False
+        if not isinstance(keys, dict) or not keys:
+            return False
+        for idx, val in keys.items():
+            if not (isinstance(idx, str) and re.fullmatch(r'0|[1-9]\d{0,2}', idx)) or int(idx) > 255:
+                return False
+            if not (isinstance(val, str) and re.fullmatch(r'[0-9a-f]{128}', val)):
+                return False
+    return True
+
 
 
 def _canon(obj):
@@ -468,8 +509,10 @@ def verify_wallet_approval(payment, approval, store, signature_verifier, now, al
         return {'ok': False, 'reason': 'missing_signature'}
     if approver != allowed_approver:
         return {'ok': False, 'reason': 'wrong_approver'}
-    if approver == payment.get('buyer'):
+    if same_account(approver, payment.get('buyer') or ''):
         return {'ok': False, 'reason': 'buyer_is_approver'}
+    if not signature_shape_ok(signature):
+        return {'ok': False, 'reason': 'signature_failed'}
     want = payment_hash(payment)
     if approval['payment_hash'] != want:
         return {'ok': False, 'reason': 'wrong_payment'}

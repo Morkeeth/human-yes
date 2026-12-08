@@ -78,6 +78,29 @@ fn approver_cannot_be_the_owner() {
     assert!(res.is_err());
 }
 
+fn alias(a: AccountAddress, n: u8) -> AccountAddress {
+    let mut b = a.0;
+    b[31] = n;
+    AccountAddress(b)
+}
+
+#[test]
+fn an_alias_of_the_owner_cannot_be_the_approver_or_approve() {
+    let mut chain = Chain::new();
+    chain.create_account(Account::new(OWNER, START));
+    let module = module_load_v1("concordium-out/module.wasm.v1").unwrap();
+    let m = chain.module_deploy_v1(SIGNER, OWNER, module).unwrap();
+    let res = chain.contract_init(SIGNER, OWNER, Energy::from(10_000), InitContractPayload {
+        amount: Amount::zero(), mod_ref: m.module_reference,
+        init_name: OwnedContractName::new_unchecked("init_human_yes_cap".into()),
+        param: OwnedParameter::from_serial(&InitParams { approver: alias(OWNER, 9), cap: Amount::from_ccd(1) }).unwrap(),
+    });
+    assert!(res.is_err());
+    let (mut chain, v) = setup(10);
+    chain.create_account(Account::new(alias(OWNER, 7), START));
+    assert_eq!(err(call(&mut chain, alias(OWNER, 7), v, "approve", &pay(1_500_000, 5))), Error::NotApprover);
+}
+
 #[test]
 fn within_cap_the_owner_pays_once_per_reference() {
     let (mut chain, v) = setup(10);

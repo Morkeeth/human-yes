@@ -28,11 +28,11 @@ VENDOR = {
     '/vendor/concordiumHelpers.min.js': ROOT / 'concordium' / 'node_modules' / '@concordium' / 'browser-wallet-api-helpers' / 'lib' / 'concordiumHelpers.min.js',
     '/static/buy.js': ROOT / 'static' / 'buy.js',
 }
-READ_ONLY_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"
+READ_ONLY_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
 # The wallet extension injects its own script, so extension origins are allowed. The SDK compiles
 # WebAssembly, hence wasm-unsafe-eval. No inline script or JavaScript eval runs.
 BUY_CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval' chrome-extension: moz-extension:; connect-src 'self'; "
-           "style-src 'unsafe-inline'; form-action 'self'")
+           "style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 
 CSS = """
 :root{--paper:#f4f1ea;--ink:#191714;--mute:#6b655c;--line:#d8d2c6;--pay:#1f5c3a;--hold:#8a5a00;--no:#9b1c1c;--q:#4a4a4a}
@@ -228,7 +228,7 @@ def buy_page():
             '<div><label for="cap">Your cap, CCD</label><input id="cap" value="1" inputmode="decimal"></div></div>'
             '<div class="row"><label for="buyer">Buyer account (pays)</label><input id="buyer" autocomplete="off" required></div>'
             '<div class="row"><label for="approver">Approver account (signs above the cap)</label><input id="approver" autocomplete="off"></div>'
-            '<button type="submit">Check seller and buy</button></form>'
+            '<button id="buy-submit" type="submit">Check seller and buy</button></form>'
             '<p id="status" class="status">You can check a seller now. Connect your wallet to buy.</p>'
             '<div id="approve-box" class="approve" hidden><div class="decision">HOLD FOR APPROVAL</div>'
             '<p>Approver <code id="approver-name"></code> approves this exact payment in the wallet:</p>'
@@ -270,11 +270,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('content-length', str(len(data)))
         self.send_header('content-security-policy', csp)
         self.send_header('x-content-type-options', 'nosniff')
+        self.send_header('x-frame-options', 'DENY')
         self.send_header('referrer-policy', 'no-referrer')
         self.end_headers()
         self.wfile.write(data)
 
+    def local_host(self):
+        # Only this machine's names: a rebinding DNS name cannot reach the purchase API.
+        return self.headers.get('host') in ('127.0.0.1:%d' % PORT, 'localhost:%d' % PORT)
+
     def do_GET(self):
+        if not self.local_host():
+            return self.send(421, 'Open this page at http://127.0.0.1:%d' % PORT, 'text/plain; charset=utf-8')
         u = urlparse(self.path)
         q = {k: v[0][:200] for k, v in parse_qs(u.query).items()}
         if u.path == '/api/check':
@@ -304,17 +311,24 @@ class Handler(BaseHTTPRequestHandler):
                  '/api/vault/tx': 'vault_tx'}
         if u.path not in steps:
             return self.send(404, json.dumps({'error': 'not found'}), 'application/json')
-        if self.headers.get('origin') not in (None, 'http://127.0.0.1:%d' % PORT, 'http://localhost:%d' % PORT):
+        if not self.local_host() or self.headers.get('origin') not in ('http://127.0.0.1:%d' % PORT, 'http://localhost:%d' % PORT):
             return self.send(403, json.dumps({'error': 'cross-site request refused'}), 'application/json')
         if (self.headers.get('content-type') or '').split(';')[0].strip() != 'application/json':
             return self.send(415, json.dumps({'error': 'send JSON'}), 'application/json')
         try:
-            n = int(self.headers.get('content-length') or 0)
-            if n > 20000:
-                raise wb.BuyError('Request too large.')
-            body = json.loads(self.rfile.read(n) or b'{}')
+            try:
+                n = int(self.headers.get('content-length') or 0)
+            except ValueError:
+                n = -1
+            if not 0 < n <= 20000:
+                raise wb.BuyError('Send a JSON body under 20 kB.')
+            self.connection.settimeout(10)
+            body = json.loads(self.rfile.read(n))
             if not isinstance(body, dict):
                 raise wb.BuyError('Expected a JSON object.')
+            for k, v in body.items():
+                if k != 'signature' and v is not None and not isinstance(v, str):
+                    raise wb.BuyError(f'{k} must be text.')
             b = buyer()
             if steps[u.path] == 'prepare':
                 out = b.prepare(body.get('seller'), body.get('amount'), body.get('cap'), body.get('buyer'),
@@ -335,6 +349,8 @@ class Handler(BaseHTTPRequestHandler):
                 out = b.confirm_vault(body.get('request_id'), body.get('tx_hash'))
         except wb.BuyError as exc:
             return self.send(400, json.dumps({'error': str(exc)}), 'application/json')
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, AttributeError, KeyError) as exc:
+            return self.send(400, json.dumps({'error': 'Bad request: ' + type(exc).__name__}), 'application/json')
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             return self.send(502, json.dumps({'error': 'Chain or registry did not answer: ' + type(exc).__name__}),
                              'application/json')
