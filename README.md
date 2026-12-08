@@ -48,7 +48,7 @@ Each check answers four questions from live chain data:
 3. Did an identity provider verify the owner, and the payee account when payments go elsewhere, each with at least two of the anonymity revokers (Concordium's privacy guardians) needed to reveal the person under a court order, as Concordium's documented minimum requires?
 4. Is the account that actually receives the payment (the agent wallet) identity-verified too?
 
-The report gives one of four verdicts on its own line. `PAY` (exit 0): every check passed and the amount is within your cap. `HOLD FOR APPROVAL` (exit 2): the checks passed, the amount is over your cap. `REFUSE` (exit 1): a check failed. `CANNOT VERIFY` (exit 3): the registry or node did not answer, so do not pay. A buying agent can pay only when the exit code is 0, or call `GET /api/check?seller=1391&amount=0.25&cap=1` on the local page for JSON.
+The report gives one of four verdicts on its own line. `PAY` (exit 0): every check passed and the amount is within your cap. `HOLD FOR APPROVAL` (exit 2): the checks passed, the amount is over your cap. `REFUSE` (exit 1): a check failed. `CANNOT VERIFY` (exit 3): the registry or node did not answer or answered in a form the check cannot read, so do not pay. A buying agent can pay only when the exit code is 0, or call `GET /api/check?seller=1391&amount=0.25&cap=1` on the local page for JSON.
 
 A pass means a real, identifiable person is accountable for the seller. It does not prove the seller is honest.
 
