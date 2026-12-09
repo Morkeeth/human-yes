@@ -201,19 +201,20 @@ def more(summary, body, open_=False):
         ' open' if open_ else '', escape(summary), body)
 
 
-def shell(title, step, body, net='Testnet'):
+def shell(title, step, body, net='Testnet', wallet_path='/buy'):
     steps = ''.join('<li class="%s"%s>%s</li>' % ('done' if i < step else 'now' if i == step else '',
                                                   ' aria-current="step"' if i == step else '', escape(s))
                     for i, s in enumerate(STEPS))
+    wallet_link = link(wallet_path, 'Buy with your own testnet wallet') + ' · ' if net == 'Testnet' else ''
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<meta name="theme-color" content="#ffffff"><title>%s</title><style>%s</style></head><body>'
             '<main class="page"><div class="top"><a class="mark" href="/">Human Yes</a><span class="net">%s</span></div>'
             '<ol class="steps" aria-label="Steps">%s</ol>%s'
             '<footer>Read only. No wallet, no keys, nothing is sent from this page. A pass means an accountable '
-            'person stands behind the seller. It does not prove the seller is honest. %s · %s</footer>'
+            'person stands behind the seller. It does not prove the seller is honest. %s%s</footer>'
             '</main></body></html>') % (escape(title), CSS, escape(net), steps, body,
-                                        link('/buy', 'Buy with your own testnet wallet'), ext(REPO, 'Code'))
+                                        wallet_link, ext(REPO, 'Code'))
 
 
 def ask_q(seller, network, amount, cap):
@@ -262,7 +263,7 @@ def checks_html(rep):
 
 def result_html(rep, q=None):
     q = q or {}
-    seller, network = q.get('seller', rep.seller_input), q.get('network', rep.network)
+    seller, network = q.get('seller', rep.seller_input), rep.network
     amount, cap = q.get('amount', '0'), q.get('cap', '1')
     again = '/?' + ask_q(seller, network, amount, cap)
     other = option('/', 'Try another request')
@@ -296,8 +297,8 @@ def page(q, rep=None):
     amount = q.get('amount', '0.25')
     cap = q.get('cap', '1')
     if rep:
-        body = request_line(seller, network, amount, cap) + result_html(rep, q)
-        return shell('Human Yes · %s' % WORD.get(rep.verdict, rep.verdict), 1, body, network.capitalize())
+        body = request_line(seller, rep.network, amount, cap) + result_html(rep, q)
+        return shell('Human Yes · %s' % WORD.get(rep.verdict, rep.verdict), 1, body, rep.network.capitalize())
     rows = [option('/?' + ask_q(s, n, am, '1'), '%s CCD to seller %s' % (am, s), label)
             for s, n, am, label in EXAMPLES]
     seg = ''.join('<label><input type="radio" name="network" value="%s"%s><span>%s</span></label>' % (
@@ -335,22 +336,26 @@ def matches_recorded(rep, seller, network, amount, cap):
 
 
 def approve_page(q, rep):
-    seller, network = q.get('seller', ''), q.get('network', 'testnet')
+    seller, network = q.get('seller', ''), rep.network
     amount, cap = q.get('amount', ''), q.get('cap', '1')
-    back = '/?' + ask_q(seller, network, amount, cap)
+    request_query = ask_q(seller, network, amount, cap)
     if rep.verdict != ck.HOLD:
         body = ('<h1>No approval needed.</h1><p class="text">The check now says %s. Approval is only for a '
                 'request over your cap from a seller that passed.</p>%s') % (
-            escape(WORD.get(rep.verdict, rep.verdict).lower()), options([option(back, 'See the check', rec=True)]))
-        return shell('Human Yes · approval', 2, body)
+            escape(WORD.get(rep.verdict, rep.verdict).lower()),
+            options([option('/?' + request_query, 'See the check', rec=True)]))
+        return shell('Human Yes · approval', 2, body, network.capitalize())
     if q.get('answer') == 'no':
         body = ('<p class="v v-REFUSE">Refused</p><p class="text">Nothing was sent. Without a signed approval, '
                 'the payment guard holds %s CCD to seller %s. The recorded run shows the same hold.</p>'
                 '<h2 class="question">What next?</h2>%s') % (
             escape(amount), escape(seller), options([option('/', 'Try another request', rec=True),
                                                      option('/proof#held', 'See the hold on testnet')]))
-        return shell('Human Yes · refused', 2, body)
+        return shell('Human Yes · refused', 2, body, network.capitalize())
     recorded = matches_recorded(rep, seller, network, amount, cap)
+    agent = rep.agent or {}
+    token_id = agent.get('token_id_u64', agent.get('token_id', seller))
+    wallet_path = '/buy?' + ask_q(token_id, network, amount, cap)
     kv = ('<dl><dt>Payee</dt><dd>%s</dd><dt>Amount</dt><dd>%s CCD</dd><dt>Your cap</dt><dd>%s CCD</dd>'
           '<dt>Seller</dt><dd>%s on %s</dd></dl>') % (
         escape(rep.payee or ''), escape(amount), escape(cap), escape(seller), escape(network))
@@ -362,11 +367,10 @@ def approve_page(q, rep):
         escape(amount), escape(seller), kv, options([
             option('/proof#approval', 'Yes, see this same payment approved' if recorded else 'See a signed approval',
                    'Recorded on testnet, no wallet needed', rec=True),
-            *([option('/buy', 'Yes, sign it with my own wallet', 'Concordium Wallet for Web, testnet')]
+            *([option(wallet_path, 'Yes, sign it with my own wallet', 'Concordium Wallet for Web, testnet')]
               if network == 'testnet' else []),
-            option('/approve?' + urlencode({**{k: q[k] for k in ('seller', 'network', 'amount', 'cap') if k in q},
-                                           'answer': 'no'}), 'No, refuse it')]))
-    return shell('Human Yes · approve', 2, body)
+            option('/approve?' + request_query + '&answer=no', 'No, refuse it')]))
+    return shell('Human Yes · approve', 2, body, network.capitalize(), wallet_path)
 
 
 def proof_page():
@@ -422,7 +426,12 @@ button:not(.primary){width:100%;min-height:56px;border:1px solid var(--line);bor
 """
 
 
-def buy_page():
+def buy_page(q=None):
+    q = q or {}
+    defaults = {'seller': '1391', 'amount': '0.25', 'cap': '1'}
+    handoff = all(q.get(field) for field in defaults)
+    values = q if handoff else defaults
+    inputs = tuple('value="%s"%s' % (escape(values[field]), ' readonly' if handoff else '') for field in defaults)
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<title>Human Yes · buy from your own wallet</title><style>%s%s</style>'
@@ -440,9 +449,9 @@ def buy_page():
             '<p id="accounts" class="accounts"></p>'
             '<form id="buy-form">'
             '<div><label for="seller">Seller agent on testnet: token id</label>'
-            '<input id="seller" value="1391" autocomplete="off" required></div>'
-            '<div class="pair"><div><label for="amount">Payment, CCD</label><input id="amount" value="0.25" inputmode="decimal"></div>'
-            '<div><label for="cap">Your cap, CCD</label><input id="cap" value="1" inputmode="decimal"></div></div>'
+            '<input id="seller" %s autocomplete="off" required></div>'
+            '<div class="pair"><div><label for="amount">Payment, CCD</label><input id="amount" %s inputmode="decimal"></div>'
+            '<div><label for="cap">Your cap, CCD</label><input id="cap" %s inputmode="decimal"></div></div>'
             '<div><label for="buyer">Buyer account (pays)</label><input id="buyer" autocomplete="off" required></div>'
             '<div><label for="approver">Approver account (signs above the cap)</label><input id="approver" autocomplete="off"></div>'
             '<button id="buy-submit" class="primary" type="submit">Check seller and buy</button></form>'
@@ -462,7 +471,7 @@ def buy_page():
             '<footer>Testnet only. This page holds no keys: your wallet signs, and the server reads the result back from the chain '
             'before it calls a purchase paid. Without a vault, this buyer application enforces the cap; with a vault, the chain does. '
             '<a href="/">Check a seller without a wallet</a> · <a href="%s">Code</a>.</footer>'
-            '</main></body></html>') % (CSS, BUY_CSS, REPO)
+            '</main></body></html>') % (CSS, BUY_CSS, *inputs, REPO)
 
 
 BUYER = None
@@ -526,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(302, '', 'text/plain', extra={'location': '/'})
             return self.send(200, approve_page(q, run(q)), 'text/html; charset=utf-8')
         if u.path == '/buy':
-            return self.send(200, buy_page(), 'text/html; charset=utf-8', BUY_CSP)
+            return self.send(200, buy_page(q), 'text/html; charset=utf-8', BUY_CSP)
         if u.path in VENDOR:
             path = VENDOR[u.path]
             if not path.exists():

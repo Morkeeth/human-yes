@@ -1,6 +1,9 @@
 """Offline tests for check.py: verdicts, inputs, payee identity, fail-closed and escaping."""
 import json
+import re
 import unittest
+from html import unescape
+from unittest.mock import Mock
 
 import check as ck
 
@@ -356,12 +359,42 @@ class Page(unittest.TestCase):
             self.assertNotIn('<script', html)
             self.assertIn('&lt;script&gt;', html)
 
-    def test_mainnet_approval_does_not_offer_the_testnet_wallet(self):
+    def test_wallet_handoff_preserves_the_approval_request(self):
         import app
-        hold = ck.check_seller('1391', 'mainnet', 1_500_000, 1_000_000, FakeRegistry(agent()), person())
-        q = {'seller': '1391', 'network': 'mainnet', 'amount': '1.5', 'cap': '1'}
-        self.assertNotIn('href="/buy"><span>Yes, sign', app.approve_page(q, hold))
-        self.assertIn('href="/buy"><span>Yes, sign', app.approve_page({**q, 'network': 'testnet'}, hold))
+        record = agent(token_id='1401', token_id_u64=1401)
+        seller = record['token_address']
+        q = {'seller': seller, 'network': 'testnet', 'amount': '1.5', 'cap': '0.75'}
+        hold = ck.check_seller(seller, 'testnet', 1_500_000, 750_000, FakeRegistry(record), person())
+        approval = app.approve_page(q, hold)
+        self.assertIn('Approve 1.5 CCD to seller %s?' % seller, approval)
+        wallet_link = re.search(r'href="([^"]+)"><span>Yes, sign it with my own wallet', approval)
+        self.assertIsNotNone(wallet_link)
+        self.assertIn('href="%s">Buy with your own testnet wallet' % wallet_link[1], approval)
+        handler = Mock(path=unescape(wallet_link[1]))
+        handler.local_host.return_value = True
+        handler.headers = {}
+        app.Handler.do_GET(handler)
+        code, wallet, *_ = handler.send.call_args.args
+        self.assertEqual(code, 200)
+        for field, value in (('seller', '1401'), ('amount', '1.5'), ('cap', '0.75')):
+            self.assertIn('<input id="%s" value="%s" readonly' % (field, value), wallet)
+        self.assertIn('<input id="amount" value="0.25" inputmode=', app.buy_page())
+
+    def test_approval_label_and_wallet_follow_the_resolved_network(self):
+        import app
+        for selected, resolved in (('testnet', 'mainnet'), ('mainnet', 'testnet')):
+            with self.subTest(selected=selected, resolved=resolved):
+                seller = 'ccd:%s:843' % resolved
+                q = {'seller': seller, 'network': selected, 'amount': '1.5', 'cap': '1'}
+                hold = ck.check_seller(seller, selected, 1_500_000, 1_000_000, FakeRegistry(agent()), person())
+                result = app.page(q, hold)
+                self.assertIn('<span class="net">%s</span>' % resolved.capitalize(), result)
+                self.assertIn('network=%s&amp;amount=1.5' % resolved, result)
+                approval = app.approve_page(q, hold)
+                self.assertIn('<span class="net">%s</span>' % resolved.capitalize(), approval)
+                self.assertIn('%s on %s' % (seller, resolved), approval)
+                self.assertEqual('Yes, sign it with my own wallet' in approval, resolved == 'testnet')
+                self.assertEqual('href="/buy' in approval, resolved == 'testnet')
 
 
 if __name__ == '__main__':
