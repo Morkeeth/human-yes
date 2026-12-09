@@ -8,6 +8,7 @@ wallet signs it. The server holds no keys. Every registry string is escaped, and
 page never loads a seller's card URL itself.
 """
 import collections
+from datetime import datetime, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -35,49 +36,78 @@ BUY_CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval' chrome-exte
            "style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 
 CSS = """
-:root{--paper:#f4f1ea;--ink:#191714;--mute:#6b655c;--line:#d8d2c6;--pay:#1f5c3a;--hold:#8a5a00;--no:#9b1c1c;--q:#4a4a4a}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 ui-sans-serif,-apple-system,"Helvetica Neue",Arial,sans-serif}
-main{max-width:760px;margin:0 auto;padding:28px 20px 64px}
-.brand{font:600 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
-h1{font:500 clamp(30px,6vw,46px)/1.08 Georgia,"Times New Roman",serif;margin:14px 0 12px;letter-spacing:-.01em}
-.lede{font-size:18px;max-width:34em;margin:0 0 6px}.who{color:var(--mute);margin:0 0 26px}
-form{display:grid;grid-template-columns:2fr 1fr;gap:12px;border-top:2px solid var(--ink);padding-top:18px}
-label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
-input,select{width:100%;height:48px;font:16px ui-monospace,Menlo,monospace;padding:0 12px;border:1px solid var(--line);background:#fffdf8;color:var(--ink);border-radius:4px}
-input:focus,select:focus{outline:2px solid var(--ink);outline-offset:1px}
-.money{display:grid;grid-template-columns:1fr 1fr;gap:12px;grid-column:1/-1}
-button{grid-column:1/-1;font:600 16px/1 ui-sans-serif,-apple-system,sans-serif;padding:15px;border:0;border-radius:4px;background:var(--ink);color:var(--paper);cursor:pointer;touch-action:manipulation}
-button:active{transform:translateY(1px)}
-.hint{grid-column:1/-1;font-size:13px;color:var(--mute);margin:-4px 0 0}
-.hint a{color:var(--ink)}
-.result{margin-top:30px;border:1px solid var(--line);background:#fffdf8;border-radius:6px;overflow:hidden}
-.verdict{padding:18px 20px;border-left:8px solid var(--q)}
-.verdict b{display:block;font:600 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.1em;margin-bottom:8px}
-.verdict p{margin:0;font-size:17px}
-.v-PAY{border-color:var(--pay)}.v-PAY b{color:var(--pay)}
-.v-HOLD{border-color:var(--hold)}.v-HOLD b{color:var(--hold)}
-.v-REFUSE{border-color:var(--no)}.v-REFUSE b{color:var(--no)}
-dl{margin:0;padding:14px 20px;border-top:1px solid var(--line);display:grid;grid-template-columns:7em 1fr;gap:4px 12px;font-size:14px}
-dt{color:var(--mute)}dd{margin:0;font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}dd a{color:var(--ink)}
-ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
-ol li{padding:12px 20px 12px 64px;border-top:1px solid var(--line);position:relative}ol li:first-child{border-top:0}
-ol li::before{position:absolute;left:20px;top:12px;font:600 12px/1.6 ui-monospace,Menlo,monospace}
-ol li.ok::before{content:"yes";color:var(--pay)}ol li.skip::before{content:"n/a";color:var(--mute)}ol li.skip strong{color:var(--mute)}ol li.no::before{content:"no";color:var(--no)}
-ol li strong{display:block;font-weight:600}ol li span{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
-.next{padding:14px 20px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}.next a{color:var(--ink)}
-section.board{margin-top:44px;border-top:2px solid var(--ink);padding-top:18px}
-h2{font:500 24px/1.2 Georgia,serif;margin:0 0 6px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
-.cell{border:1px solid var(--line);background:#fffdf8;border-radius:6px;padding:14px 16px}
-.cell .n{font:500 34px/1 Georgia,serif}.cell .of{color:var(--mute);font-size:14px;margin-top:6px}
-.why{font-size:14px;color:var(--mute);margin:8px 0 0;padding-left:18px}.why li{margin:2px 0}code{font:13px ui-monospace,Menlo,monospace}
-footer{margin-top:40px;font-size:13px;color:var(--mute)}footer a{color:var(--mute)}
-@media (max-width:560px){main{padding-top:20px}h1{margin:10px 0 8px}.lede{font-size:16px}.who{margin-bottom:18px}form{grid-template-columns:1fr;gap:10px;padding-top:14px}.grid{grid-template-columns:1fr}dl{grid-template-columns:1fr}dt{margin-top:6px}}
+:root{--ground:#fff;--ink:#000;--soft:#575757;--line:#dcdcdc;--wash:#f5f5f5;--blue:#0047ff;--red:#c0182c;
+--meta:13px;--body:16px;--title:20px;--number:40px;--s1:4px;--s2:8px;--s3:16px;--s4:24px;--s5:32px;--s6:48px;
+--ease-out:cubic-bezier(.23,1,.32,1);--mono:ui-monospace,"SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 var(--body)/1.5 var(--sans);font-feature-settings:"tnum"}
+a{color:var(--blue)}
+.page{max-width:560px;margin:0 auto;padding:max(var(--s4),env(safe-area-inset-top)) max(var(--s4),env(safe-area-inset-right)) var(--s6) max(var(--s4),env(safe-area-inset-left))}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s3)}
+.mark{font-weight:500;color:var(--ink);text-decoration:none}.net{font-size:var(--meta);color:var(--soft)}
+.steps{list-style:none;margin:var(--s3) 0 0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s1)}
+.steps li{position:relative;padding-top:var(--s2);font-size:var(--meta);color:var(--soft);border-top:2px solid var(--line)}
+.steps li.done{border-color:var(--ink)}
+.steps li.now{color:var(--ink);font-weight:500;border-color:transparent}
+.steps li.now::before{content:"";position:absolute;left:0;right:0;top:-2px;height:2px;
+background:repeating-linear-gradient(90deg,var(--ink) 0 2px,transparent 2px 4px)}
+h1{font-size:var(--number);line-height:1.05;font-weight:500;letter-spacing:-.02em;margin:var(--s5) 0 var(--s2);text-wrap:balance}
+.text{color:var(--soft);margin:0 0 var(--s2);max-width:60ch}
+.req{font-size:var(--meta);color:var(--soft);margin:var(--s5) 0 0}
+.v{font-size:var(--number);line-height:1.05;font-weight:500;letter-spacing:-.02em;margin:var(--s2) 0;text-wrap:balance}
+.v-PAY{color:var(--blue)}.v-REFUSE{color:var(--red)}.v-Q{color:var(--soft)}
+.question{font-size:var(--title);line-height:1.3;font-weight:500;letter-spacing:-.01em;margin:var(--s5) 0 var(--s2);text-wrap:balance}
+.options{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.option{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:56px;padding:12px 0;
+border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;transition:background 120ms var(--ease-out);touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.option:active{background:var(--wash)}
+@media (hover:hover) and (pointer:fine){.option:hover{background:var(--wash)}}
+.option:focus-visible,.primary:focus-visible,summary:focus-visible,.seg input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}
+.option .sub{display:block;font-size:var(--meta);color:var(--soft)}
+.option .end{flex:none;font-size:var(--meta);color:var(--soft)}
+.option.rec .end{color:var(--blue)}
+.note{font-size:var(--meta);color:var(--soft);margin:var(--s2) 0 0}
+details.more{border-bottom:1px solid var(--line)}
+details.more:first-of-type{margin-top:var(--s5);border-top:1px solid var(--line)}
+summary{display:flex;justify-content:space-between;align-items:center;min-height:56px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--soft);font-size:var(--title)}
+details[open]>summary::after{content:"\\2212"}
+.body{padding:0 0 var(--s4)}
+.kicker{font-size:var(--meta);color:var(--soft);margin:var(--s3) 0 var(--s1)}
+dl{margin:0;display:grid;grid-template-columns:7em 1fr;gap:var(--s2) var(--s3);font-size:var(--meta)}
+dt{color:var(--soft)}dd{margin:0;font-family:var(--mono);overflow-wrap:anywhere}
+.checks,.runs{list-style:none;margin:var(--s3) 0 0;padding:0}
+.checks li,.runs li{display:grid;grid-template-columns:4.5em 1fr;gap:var(--s3);padding:12px 0;border-top:1px solid var(--line)}
+.checks b,.runs b{font-size:var(--meta);font-weight:500}
+.checks span,.runs span{display:block;font-size:var(--meta);color:var(--soft);overflow-wrap:anywhere}
+.yes{color:var(--blue)}.no{color:var(--red)}.na{color:var(--soft)}
+.runs li:target{background:var(--wash)}
+form{display:grid;gap:var(--s3)}
+label{display:block;font-size:var(--meta);color:var(--soft);margin-bottom:var(--s1)}
+input[type=text],input:not([type]){width:100%;height:48px;font:var(--body) var(--mono);padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--ground);color:var(--ink)}
+input:focus{outline:2px solid var(--blue);outline-offset:0;border-color:transparent}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3)}
+.seg{display:flex;background:var(--wash);border-radius:8px;padding:var(--s1);border:0;margin:0}
+.seg legend{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.seg label{flex:1;margin:0;font-size:var(--body);color:var(--soft)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:40px;border-radius:6px;cursor:pointer}
+.seg input:checked+span{background:var(--ground);color:var(--ink);font-weight:500}
+.primary{width:100%;min-height:56px;border:0;border-radius:8px;background:var(--blue);color:#fff;font:500 var(--body)/1 var(--sans);cursor:pointer;touch-action:manipulation}
+.kv{margin-top:var(--s4)}
+.lbl{display:block;font-family:var(--sans);color:var(--soft)}
+.big{font-size:var(--number);line-height:1;font-weight:500;letter-spacing:-.02em}
+.stat{padding:var(--s3) 0;border-top:1px solid var(--line)}.stat p{margin:var(--s1) 0 0;font-size:var(--meta);color:var(--soft)}
+code{font:var(--meta) var(--mono);overflow-wrap:anywhere}
+footer{margin-top:var(--s6);font-size:var(--meta);color:var(--soft)}
+@media (min-width:900px){.page{padding-top:var(--s6)}}
+@media (prefers-reduced-motion:reduce){.option{transition:none}}
 """
 
-EXAMPLES = [('1391', 'testnet', '0.25', 'a seller that passes'), ('1391', 'testnet', '1.5', 'over the cap'),
-            ('1392', 'testnet', '0.25', 'a revoked seller'), ('0', 'testnet', '0.25', 'a card that does not serve')]
+EXAMPLES = [('1391', 'testnet', '0.25', 'Under your 1 CCD cap'), ('1391', 'testnet', '1.5', 'Over your 1 CCD cap'),
+            ('1392', 'testnet', '0.25', 'A seller its owner revoked'), ('0', 'testnet', '0.25', 'A card that does not load')]
+STEPS = ('Ask', 'Check', 'Human yes', 'Proof')
 
 PLAIN = {
     'badge short form does not match the on-chain token address': 'The badge names a different agent than the chain does.',
@@ -88,6 +118,20 @@ PLAIN = {
 }
 
 CLASS = {ck.PAY: 'PAY', ck.HOLD: 'HOLD', ck.REFUSE: 'REFUSE', ck.UNKNOWN: 'Q'}
+WORD = {ck.PAY: 'Pay', ck.HOLD: 'Hold for approval', ck.REFUSE: 'Refuse', ck.UNKNOWN: 'Cannot verify'}
+PROOF_RUN = ROOT / 'proof' / 'live-run.json'
+PROOF_APPROVAL = ROOT / 'proof' / 'approval-run.json'
+RUN_STEPS = [
+    ('1_under_budget', 'paid', 'Under the cap', 'The seller passed and the amount was within the cap.'),
+    ('2_over_budget_no_approval', 'held', 'Over the cap, no approval', 'Held. Nothing was sent.'),
+    ('3_test_approver_says_yes', 'approved', 'Over the cap, approver said yes', 'Paid after the approver signed.'),
+    ('4_same_approval_again', 'replay', 'The same approval again', 'Refused. An approval works once.'),
+    ('5_same_approval_higher_amount', 'changed', 'The same approval, a higher amount', 'Refused. The approval names one amount.'),
+    ('6_seller_active_gets_paid', 'active', 'Seller 1392 while active', 'Paid.'),
+    ('7_owner_revokes_seller_on_chain', 'revoke', 'The owner revoked seller 1392 on chain', 'Revoked in the Agent Registry.'),
+    ('8_same_seller_after_revoke', 'refused', 'Seller 1392 after the revoke', 'Refused. Nothing was sent.'),
+]
+OUTCOME = {'paid': ('Paid', 'yes'), 'needs_approval': ('Held', 'na'), 'refused': ('Refused', 'no'), 'revoked': ('Revoked', 'no')}
 
 
 def snapshot():
@@ -97,8 +141,80 @@ def snapshot():
         return None
 
 
+def load(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def fmt(n):
     return '{:,}'.format(int(n))
+
+
+def ccd(micro):
+    try:
+        return ('%.6f' % (int(micro) / 1_000_000)).rstrip('0').rstrip('.')
+    except (TypeError, ValueError):
+        return '?'
+
+
+def when(stamp):
+    try:
+        return datetime.fromisoformat(str(stamp)).astimezone(timezone.utc).strftime('%-d %b %Y, %H:%M UTC')
+    except ValueError:
+        return str(stamp)
+
+
+def run_day(run_id):
+    # Run ids end in the Unix time the run started, as in proof/live-run.json.
+    try:
+        return datetime.fromtimestamp(int(str(run_id).rsplit('-', 1)[1]), timezone.utc).strftime('%-d %b %Y')
+    except (IndexError, ValueError, OverflowError, OSError):
+        return 'date not recorded'
+
+
+def link(href, text):
+    return '<a href="%s">%s</a>' % (escape(href), escape(text))
+
+
+def ext(href, text):
+    return '<a href="%s" rel="noopener noreferrer">%s</a>' % (escape(href), escape(text))
+
+
+def option(href, title, sub='', end='', rec=False):
+    return ('<li><a class="option%s" href="%s"><span>%s%s</span><span class="end">%s</span></a></li>' % (
+        ' rec' if rec else '', escape(href), escape(title),
+        '<span class="sub">%s</span>' % escape(sub) if sub else '',
+        escape('Recommended' if rec else end) if (rec or end) else '<span aria-hidden="true">&rsaquo;</span>'))
+
+
+def options(rows):
+    return '<ul class="options">%s</ul>' % ''.join(rows)
+
+
+def more(summary, body, open_=False):
+    return '<details class="more"%s><summary>%s</summary><div class="body">%s</div></details>' % (
+        ' open' if open_ else '', escape(summary), body)
+
+
+def shell(title, step, body, net='Testnet'):
+    steps = ''.join('<li class="%s"%s>%s</li>' % ('done' if i < step else 'now' if i == step else '',
+                                                  ' aria-current="step"' if i == step else '', escape(s))
+                    for i, s in enumerate(STEPS))
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+            '<meta name="theme-color" content="#ffffff"><title>%s</title><style>%s</style></head><body>'
+            '<main class="page"><div class="top"><a class="mark" href="/">Human Yes</a><span class="net">%s</span></div>'
+            '<ol class="steps" aria-label="Steps">%s</ol>%s'
+            '<footer>Read only. No wallet, no keys, nothing is sent from this page. A pass means an accountable '
+            'person stands behind the seller. It does not prove the seller is honest. %s · %s</footer>'
+            '</main></body></html>') % (escape(title), CSS, escape(net), steps, body,
+                                        link('/buy', 'Buy with your own testnet wallet'), ext(REPO, 'Code'))
+
+
+def ask_q(seller, network, amount, cap):
+    return urlencode({'seller': seller, 'network': network, 'amount': amount, 'cap': cap})
 
 
 def board_html(snap):
@@ -110,44 +226,65 @@ def board_html(snap):
         if not s:
             continue
         missing = s.get('sampled', s['known']) - s['known']
-        cells.append('<div class="cell"><div class="n">%d%%</div><div class="of">of a random sample of %s active %s '
+        cells.append('<div class="stat"><div class="big">%d%%</div><p>of a random sample of %s active %s '
                      'agents have a card that matches the chain. Read it as an estimate for all %s.%s Only %s '
-                     'accounts registered those %s.</div></div>' % (
+                     'accounts registered those %s.</p></div>' % (
                          round(100 * s['card_valid_share']), fmt(s['known']), escape(net), fmt(s['active']),
                          ' The registry did not answer for %s more.' % fmt(missing) if missing > 0 else '',
                          fmt(s['owners']), fmt(s['active'])))
         for reason, n in s.get('top_failures', []):
             fails[reason] += n
     reasons = ''.join('<li>%s</li>' % escape(PLAIN.get(r, r)) for r, _ in fails.most_common(3))
-    return ('<section class="board"><h2>The registry today</h2>'
-            '<p>Concordium\'s Agent Registry lists every seller an agent could pay. Registration alone does not '
-            'mean the seller\'s card is real. Most common card failures:</p>'
-            '<ul class="why">%s</ul><div class="grid">%s</div>'
-            '<p class="who">%s From the public Agent Registry, %s. The repository includes the script that '
-            'repeats this count.</p></section>' % (
-                reasons, ''.join(cells), escape(snap.get('method', '')), escape(snap.get('scanned_at', ''))))
+    return more('Why check: the registry today',
+                '<p class="text">Registration alone does not mean the seller\'s card is real. Most common card '
+                'failures:</p><ul class="text">%s</ul>%s<p class="note">%s From the public Agent Registry, %s. The '
+                'repository includes the script that repeats this count.</p>' % (
+                    reasons, ''.join(cells), escape(snap.get('method', '')), escape(snap.get('scanned_at', ''))))
 
 
-def result_html(rep):
+def checks_html(rep):
     a = rep.agent
     rows = ''
     if a:
         rows = '<dl><dt>Seller</dt><dd>token %s · %s</dd><dt>Card</dt><dd>%s</dd>%s</dl>' % (
             escape(str(a.get('token_id_u64', a.get('token_id', '')))), escape(str(a.get('token_address', ''))),
             escape(str(a.get('agent_uri', ''))),
-            '<dt>Payee</dt><dd><a href="%s">%s</a></dd>' % (
-                escape(ck.EXPLORER.format(network=rep.network, account=rep.payee)), escape(rep.payee))
+            '<dt>Payee</dt><dd>%s</dd>' % ext(ck.EXPLORER.format(network=rep.network, account=rep.payee), rep.payee)
             if rep.payee else '')
-    checks = ''.join('<li class="%s"><strong>%s</strong><span>%s</span></li>' % (
-        'ok' if c.ok is True else 'no' if c.ok is False else 'skip', escape(c.name), escape(c.detail)) for c in rep.checks)
-    nxt = ''
-    if rep.verdict == ck.HOLD:
-        nxt = ('<div class="next">Over the cap, Human Yes holds the payment until a separate approver signs this '
-               'exact payee, amount, nonce and expiry. <a href="%s#check-the-over-budget-approval-yourself">See the '
-               'signed approval on testnet</a>, or <a href="/buy">approve one from your own wallet</a>.</div>' % REPO)
-    return ('<div class="result" id="result"><div class="verdict v-%s"><b>%s</b><p>%s</p></div>%s%s%s</div>' % (
-        CLASS[rep.verdict], escape(rep.verdict), escape(rep.summary), rows,
-        '<ol>%s</ol>' % checks if checks else '', nxt))
+    word = {True: ('Yes', 'yes'), False: ('No', 'no'), None: ('n/a', 'na')}
+    checks = ''.join('<li><b class="%s">%s</b><div>%s<span>%s</span></div></li>' % (
+        word[c.ok][1], word[c.ok][0], escape(c.name), escape(c.detail)) for c in rep.checks)
+    return rows + ('<ul class="checks">%s</ul>' % checks if checks else '')
+
+
+def result_html(rep, q=None):
+    q = q or {}
+    seller, network = q.get('seller', rep.seller_input), q.get('network', rep.network)
+    amount, cap = q.get('amount', '0'), q.get('cap', '1')
+    again = '/?' + ask_q(seller, network, amount, cap)
+    other = option('/', 'Try another request')
+    if rep.verdict == ck.PAY:
+        nxt, rows = 'Your agent can pay.', [option('/proof#paid', 'See a payment like this on testnet',
+                                                   'Recorded run, read from the chain', rec=True), other]
+    elif rep.verdict == ck.HOLD:
+        nxt, rows = 'This needs a human yes.', [
+            option('/approve?' + ask_q(seller, network, amount, cap), 'Ask the approver',
+                   'A second account signs this exact payment', rec=True),
+            option('/proof#approval', 'See the signed approval on testnet', 'Recorded run'), other]
+    elif rep.verdict == ck.REFUSE:
+        nxt, rows = 'Nothing will be sent.', [option('/proof#refused', 'See a refusal on testnet', 'Recorded run'),
+                                              option('/', 'Try another request', rec=True)]
+    else:
+        nxt, rows = 'Do not pay until a check succeeds.', [option(again, 'Check again', rec=True), other]
+    return ('<section id="result"><p class="v v-%s">%s</p><p class="text">%s</p>'
+            '<h2 class="question">%s</h2>%s%s</section>') % (
+        CLASS[rep.verdict], escape(WORD.get(rep.verdict, rep.verdict)), escape(rep.summary), escape(nxt),
+        options(rows), more('What was checked', checks_html(rep)) if (rep.agent or rep.checks) else '')
+
+
+def request_line(seller, network, amount, cap):
+    return '<p class="req">%s CCD to seller %s · %s · your cap %s CCD</p>' % (
+        escape(amount), escape(seller), escape(network), escape(cap))
 
 
 def page(q, rep=None):
@@ -155,87 +292,156 @@ def page(q, rep=None):
     network = q.get('network', 'testnet')
     amount = q.get('amount', '0.25')
     cap = q.get('cap', '1')
-    opts = ''.join('<option value="%s"%s>%s</option>' % (n, ' selected' if n == network else '', n)
-                   for n in ck.NETWORKS)
-    ex = ', '.join('<a href="/?%s#result">%s</a>' % (escape(urlencode({'seller': s, 'network': n, 'amount': am, 'cap': '1'})),
-                                             escape(label)) for s, n, am, label in EXAMPLES)
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>Human Yes · check a seller agent before you pay it</title><style>%s</style></head><body><main>'
-            '<div class="brand">Human Yes</div>'
-            '<h1>Check who your agent is paying.</h1>'
-            '<p class="lede">Before your buying agent pays another agent on Concordium, check that a real, '
-            'identity-verified person stands behind it. Get one answer: pay, hold for approval, or refuse.</p>'
-            '<p class="who">For teams that let AI agents buy data, reports or API calls from other agents.</p>'
-            '<form method="get" action="/#result">'
+    if rep:
+        body = request_line(seller, network, amount, cap) + result_html(rep, q)
+        return shell('Human Yes · %s' % WORD.get(rep.verdict, rep.verdict), 1, body, network.capitalize())
+    rows = [option('/?' + ask_q(s, n, am, '1'), '%s CCD to seller %s' % (am, s), label)
+            for s, n, am, label in EXAMPLES]
+    seg = ''.join('<label><input type="radio" name="network" value="%s"%s><span>%s</span></label>' % (
+        n, ' checked' if n == network else '', n.capitalize()) for n in ck.NETWORKS)
+    form = ('<form method="get" action="/">'
             '<div><label for="seller">Seller agent: token id or badge address</label>'
             '<input id="seller" name="seller" value="%s" placeholder="1391" autocomplete="off" autocapitalize="off" '
             'spellcheck="false" required></div>'
-            '<div><label for="network">Network</label><select id="network" name="network">%s</select></div>'
-            '<div class="money"><div><label for="amount">Payment, CCD</label><input id="amount" name="amount" '
+            '<fieldset class="seg"><legend>Network</legend>%s</fieldset>'
+            '<div class="pair"><div><label for="amount">Payment, CCD</label><input id="amount" name="amount" '
             'value="%s" inputmode="decimal"></div><div><label for="cap">Your cap, CCD</label><input id="cap" '
             'name="cap" value="%s" inputmode="decimal"></div></div>'
-            '<button type="submit">Check seller</button>'
-            '<p class="hint">Try %s.</p></form>%s%s'
-            '<footer>Read only: no wallet, no keys, nothing is sent. Data comes from Concordium\'s Agent Registry '
-            'and public nodes at the moment you check. A pass means an accountable person stands behind the seller; '
-            'it does not prove the seller is honest. <a href="/buy">Buy from your own testnet wallet</a> · '
-            '<a href="%s">Code and command line</a>.</footer>'
-            '</main></body></html>') % (CSS, escape(seller), opts, escape(amount), escape(cap), ex,
-                                        result_html(rep) if rep else '', board_html(snapshot()), REPO)
+            '<button class="primary" type="submit">Check seller</button></form>') % (
+        escape(seller), seg, escape(amount), escape(cap))
+    body = ('<h1>Check who your agent is paying.</h1>'
+            '<p class="text">Your agent wants to pay another agent on Concordium. Human Yes checks a real, '
+            'identity-verified person stands behind it, then answers: pay, hold for a human yes, or refuse.</p>'
+            '<p class="note">For teams that let AI agents buy data, reports or API calls from other agents.</p>'
+            '<h2 class="question">Pick a request</h2>%s%s%s') % (
+        options(rows), more('Check another seller', form), board_html(snapshot()))
+    return shell('Human Yes · check a seller agent before you pay it', 0, body)
+
+
+def approve_page(q, rep):
+    seller, network = q.get('seller', ''), q.get('network', 'testnet')
+    amount, cap = q.get('amount', ''), q.get('cap', '1')
+    back = '/?' + ask_q(seller, network, amount, cap)
+    if rep.verdict != ck.HOLD:
+        body = ('<h1>No approval needed.</h1><p class="text">The check now says %s. Approval is only for a '
+                'request over your cap from a seller that passed.</p>%s') % (
+            escape(WORD.get(rep.verdict, rep.verdict).lower()), options([option(back, 'See the check', rec=True)]))
+        return shell('Human Yes · approval', 2, body)
+    if q.get('answer') == 'no':
+        body = ('<p class="v v-REFUSE">Refused</p><p class="text">The approver said no. The payment of %s CCD to '
+                'seller %s stays unsent, and the buying agent cannot retry it with this request.</p>'
+                '<h2 class="question">What next?</h2>%s') % (
+            escape(amount), escape(seller), options([option('/', 'Try another request', rec=True),
+                                                     option('/proof#approved', 'See an approved run on testnet')]))
+        return shell('Human Yes · refused', 3, body)
+    recorded = (seller, network, amount, cap) == ('1391', 'testnet', '1.5', '1')
+    kv = ('<dl><dt>Payee</dt><dd>%s</dd><dt>Amount</dt><dd>%s CCD</dd><dt>Your cap</dt><dd>%s CCD</dd>'
+          '<dt>Seller</dt><dd>%s on %s</dd></dl>') % (
+        escape(rep.payee or ''), escape(amount), escape(cap), escape(seller), escape(network))
+    body = ('<h1>Approve %s CCD to seller %s?</h1>'
+            '<p class="text">The seller passed every check. The amount is over your cap, so a second account must '
+            'sign this exact payee, amount, nonce and expiry. A changed amount, another payee or a reused approval '
+            'is refused.</p><div class="kv">%s</div>'
+            '<h2 class="question">Your answer</h2>%s') % (
+        escape(amount), escape(seller), kv, options([
+            option('/proof#approval', 'Yes, see this exact request signed' if recorded else 'See a signed approval',
+                   'Recorded on testnet, no wallet needed', rec=True),
+            option('/buy', 'Yes, sign it with my own wallet', 'Concordium Wallet for Web, testnet'),
+            option('/approve?' + urlencode({**{k: q[k] for k in ('seller', 'network', 'amount', 'cap') if k in q},
+                                           'answer': 'no'}), 'No, refuse it')]))
+    return shell('Human Yes · approve', 2, body)
+
+
+def proof_page():
+    run, appr = load(PROOF_RUN), load(PROOF_APPROVAL)
+    if not run:
+        return shell('Human Yes · proof', 3, '<h1>No recorded run.</h1><p class="text">proof/live-run.json is '
+                     'missing. Run <code>python3 judge.py</code> from the repository.</p>')
+    steps = run.get('steps', {})
+    rows = []
+    for key, anchor, title, plain in RUN_STEPS:
+        s = steps.get(key)
+        if not s:
+            continue
+        word, cls = OUTCOME.get(s.get('outcome'), (str(s.get('outcome', '?')).capitalize(), 'na'))
+        tx = ' ' + ext(s['explorer'], 'Open the transaction') if s.get('explorer') else ''
+        rows.append('<li id="%s"><b class="%s">%s</b><div>%s<span>%s%s</span></div></li>' % (
+            anchor, cls, escape(word), escape(title), escape(plain), tx))
+    sign = ''
+    if appr:
+        p = appr.get('payment', {})
+        sign = ('<h2 class="question" id="approval">An approval bound to one exact payment</h2>'
+                '<p class="text">A separate testnet run, %s. The approver signed this payee, amount, nonce and '
+                'expiry. <code>python3 judge.py</code> checks the signature and that the transfer matches it.</p><dl><dt>Payee</dt><dd>%s</dd><dt>Amount</dt><dd>%s CCD</dd><dt>Cap</dt>'
+                '<dd>%s CCD</dd><dt>Nonce</dt><dd>%s</dd><dt>Expired</dt><dd>%s</dd><dt>Approver</dt><dd>%s<span class="lbl">%s</span></dd>'
+                '<dt>On chain</dt><dd>%s</dd></dl>') % (
+            escape(run_day(appr.get('run', ''))), escape(p.get('payee', '')), ccd(p.get('amount_micro_ccd')),
+            ccd(appr.get('budget_micro_ccd')), escape(p.get('approval_nonce', '')), escape(when(p.get('expires_at', ''))),
+            escape(appr.get('test_approver', '')), escape(appr.get('approver_label', '')),
+            ext(appr['explorer'], 'Open the transaction') if appr.get('explorer') else 'not recorded')
+    body = ('<h1>The same flow, run on testnet.</h1>'
+            '<p class="text">A buyer agent with a %s CCD cap paid seller 1391, was held over the cap, and paid '
+            'after a yes. Then the owner revoked seller 1392 and the next payment was refused. Recorded %s.</p>'
+            '<p class="note">%s</p><ul class="runs">%s</ul>%s'
+            '<h2 class="question">Check it yourself</h2><p class="text">Run <code>python3 judge.py</code>. It reads '
+            'these transactions back from testnet and verifies the approval signature.</p>%s') % (
+        ccd(run.get('budget_micro_ccd')), escape(when(run.get('at', ''))), escape(run.get('approver_label', '')),
+        ''.join(rows), sign, options([option('/', 'Start again', rec=True),
+                                      option('/buy', 'Buy with your own testnet wallet')]))
+    return shell('Human Yes · proof', 3, body)
 
 
 BUY_CSS = """
-.steps{margin:0 0 22px;padding-left:20px;color:var(--q)}.steps li{margin:4px 0;padding:0;border:0;display:list-item}
-.row{grid-column:1/-1}.connect{margin-bottom:12px}
-.accounts{font:13px ui-monospace,Menlo,monospace;color:var(--mute);word-break:break-all;margin:0 0 18px}
-.status{margin:22px 0 0;padding:14px 16px;border-left:3px solid var(--line);background:#fffdf8}
-.status.good{border-color:var(--pay)}.status.bad{border-color:var(--no)}
-.approve{margin-top:22px;border:1px solid var(--line);background:#fffdf8;border-radius:6px;padding:16px}
-.approve pre,.receipt pre{white-space:pre-wrap;word-break:break-all;font:13px/1.5 ui-monospace,Menlo,monospace;margin:10px 0 14px}
-.receipt{margin-top:22px}.receipt a{color:var(--ink);font-weight:600}
-.decision{font:600 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--mute)}
-#vault-box{margin:0 0 22px}#vault-box .money{margin:10px 0 12px}#vault-box button{width:100%}
+.steps-buy{margin:0;padding-left:20px;color:var(--soft)}.steps-buy li{margin:var(--s1) 0}
+.accounts{font:var(--meta) var(--mono);color:var(--soft);word-break:break-all;margin:var(--s2) 0 0}
+.status{margin:var(--s4) 0 0;color:var(--soft)}
+.status.good{color:var(--blue)}.status.bad{color:var(--red)}
+.approve{margin-top:var(--s4);border-top:1px solid var(--line);padding-top:var(--s3)}
+.approve pre,.receipt pre{white-space:pre-wrap;word-break:break-all;font:var(--meta)/1.5 var(--mono);margin:var(--s2) 0 var(--s3)}
+.receipt{margin-top:var(--s4)}
+.decision{font-size:var(--meta);font-weight:500;color:var(--soft)}
+#buy-form{margin-top:var(--s5)}#vault-box .pair{margin:var(--s3) 0}
+button:not(.primary){width:100%;min-height:56px;border:1px solid var(--line);border-radius:8px;background:var(--ground);color:var(--ink);font:500 var(--body)/1 var(--sans);cursor:pointer}
 """
 
 
 def buy_page():
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             '<title>Human Yes · buy from your own wallet</title><style>%s%s</style>'
             '<script src="/vendor/concordium.web.min.js"></script>'
             '<script src="/vendor/concordiumHelpers.min.js"></script>'
-            '<script src="/static/buy.js"></script></head><body><main>'
-            '<div class="brand">Human Yes · testnet</div>'
-            '<h1>Buy from an agent with your own wallet.</h1>'
-            '<p class="lede">Your wallet pays a seller agent in test CCD. Human Yes checks the seller first. '
+            '<script src="/static/buy.js"></script></head><body><main class="page">'
+            '<div class="top"><a class="mark" href="/">Human Yes</a><span class="net">Testnet wallet</span></div>'
+            '<h1>Buy with your own wallet.</h1>'
+            '<p class="text">Your wallet pays a seller agent in test CCD. Human Yes checks the seller first. '
             'Above your cap, a second account you name must sign that exact payment before it can be sent.</p>'
-            '<ol class="steps"><li>Concordium Wallet for Web on Testnet, with two funded accounts: a buyer and an approver.</li>'
+            '<ol class="steps-buy"><li>Concordium Wallet for Web on Testnet, with two funded accounts: a buyer and an approver.</li>'
             '<li>Connect both accounts to this page.</li>'
             '<li>Buy within your cap, then buy above it and approve.</li></ol>'
-            '<button id="connect" class="connect" type="button">Connect wallet</button>'
+            '<p style="margin-top:24px"><button id="connect" class="primary" type="button">Connect wallet</button></p>'
             '<p id="accounts" class="accounts"></p>'
-            '<div id="vault-box" class="approve"><div class="decision">OPTIONAL · CAP ENFORCED BY THE CHAIN</div>'
-            '<p>Move test CCD into your own vault contract. Money leaves it only through a payment, and above the cap '
-            'only after the approver sends its own approve transaction. Without a vault, this app enforces the cap.</p>'
-            '<div class="money"><div><label for="deposit">Deposit, CCD</label><input id="deposit" value="5" inputmode="decimal"></div>'
-            '<div><label for="vault">Vault contract index</label><input id="vault" placeholder="none: app enforces the cap" autocomplete="off"></div></div>'
-            '<button id="create-vault" type="button">Create a vault from the buyer account</button></div>'
             '<form id="buy-form">'
-            '<div class="row"><label for="seller">Seller agent on testnet: token id</label>'
+            '<div><label for="seller">Seller agent on testnet: token id</label>'
             '<input id="seller" value="1391" autocomplete="off" required></div>'
-            '<div class="money"><div><label for="amount">Payment, CCD</label><input id="amount" value="0.25" inputmode="decimal"></div>'
+            '<div class="pair"><div><label for="amount">Payment, CCD</label><input id="amount" value="0.25" inputmode="decimal"></div>'
             '<div><label for="cap">Your cap, CCD</label><input id="cap" value="1" inputmode="decimal"></div></div>'
-            '<div class="row"><label for="buyer">Buyer account (pays)</label><input id="buyer" autocomplete="off" required></div>'
-            '<div class="row"><label for="approver">Approver account (signs above the cap)</label><input id="approver" autocomplete="off"></div>'
-            '<button id="buy-submit" type="submit">Check seller and buy</button></form>'
+            '<div><label for="buyer">Buyer account (pays)</label><input id="buyer" autocomplete="off" required></div>'
+            '<div><label for="approver">Approver account (signs above the cap)</label><input id="approver" autocomplete="off"></div>'
+            '<button id="buy-submit" class="primary" type="submit">Check seller and buy</button></form>'
             '<p id="status" class="status">You can check a seller now. Connect your wallet to buy.</p>'
             '<div id="approve-box" class="approve" hidden><div class="decision">HOLD FOR APPROVAL</div>'
             '<p>Approver <code id="approver-name"></code> approves this exact payment in the wallet:</p>'
-            '<pre id="approval-text"></pre><button id="approve" type="button">Sign as approver, then send</button></div>'
+            '<pre id="approval-text"></pre><button id="approve" class="primary" type="button">Sign as approver, then send</button></div>'
             '<div id="receipt" class="receipt" hidden><div class="decision" id="decision"></div>'
             '<p><a id="receipt-link" target="_blank" rel="noopener noreferrer"></a></p>'
             '<details><summary>Receipt, also saved in receipts/</summary><pre id="receipt-json"></pre></details></div>'
+            '<details class="more" id="vault-box"><summary>Optional: let the chain enforce the cap</summary><div class="body">'
+            '<p class="text">Move test CCD into your own vault contract. Money leaves it only through a payment, and above the cap '
+            'only after the approver sends its own approve transaction. Without a vault, this app enforces the cap.</p>'
+            '<div class="pair"><div><label for="deposit">Deposit, CCD</label><input id="deposit" value="5" inputmode="decimal"></div>'
+            '<div><label for="vault">Vault contract index</label><input id="vault" placeholder="none" autocomplete="off"></div></div>'
+            '<button id="create-vault" type="button">Create a vault from the buyer account</button></div></details>'
             '<footer>Testnet only. This page holds no keys: your wallet signs, and the server reads the result back from the chain '
             'before it calls a purchase paid. Without a vault, this buyer application enforces the cap; with a vault, the chain does. '
             '<a href="/">Check a seller without a wallet</a> · <a href="%s">Code</a>.</footer>'
@@ -263,9 +469,11 @@ def run(q):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype, csp=READ_ONLY_CSP):
+    def send(self, code, body, ctype, csp=READ_ONLY_CSP, extra=None):
         data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header('content-type', ctype)
         self.send_header('content-length', str(len(data)))
         self.send_header('content-security-policy', csp)
@@ -294,6 +502,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/api/vault/config':
             return self.send(200, json.dumps({'module_ref': wb.VAULT_MODULE_REF, 'schema': wb.VAULT_SCHEMA,
                                                'contract': 'human_yes_cap'}), 'application/json')
+        if u.path == '/proof':
+            return self.send(200, proof_page(), 'text/html; charset=utf-8')
+        if u.path == '/approve':
+            if not q.get('seller'):
+                return self.send(302, '', 'text/plain', extra={'location': '/'})
+            return self.send(200, approve_page(q, run(q)), 'text/html; charset=utf-8')
         if u.path == '/buy':
             return self.send(200, buy_page(), 'text/html; charset=utf-8', BUY_CSP)
         if u.path in VENDOR:

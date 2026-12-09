@@ -300,6 +300,53 @@ class Page(unittest.TestCase):
         rep = app.run({'seller': '1391', 'amount': 'lots'})
         self.assertEqual(rep.verdict, ck.REFUSE)
 
+    def test_first_screen_offers_requests_as_buttons(self):
+        import app
+        html = app.page({})
+        self.assertEqual(html.count('<a class="option'), 4)
+        self.assertIn('href="/?seller=1391&amp;network=testnet&amp;amount=1.5&amp;cap=1"', html)
+        self.assertIn('<details class="more"><summary>Check another seller</summary>', html)
+
+    def test_each_verdict_has_one_recommended_next_step(self):
+        import app
+        hold = ck.check_seller('1391', 'testnet', 1_500_000, 1_000_000, FakeRegistry(agent()), person())
+        q = {'seller': '1391', 'network': 'testnet', 'amount': '1.5', 'cap': '1'}
+        html = app.page(q, hold)
+        self.assertEqual(html.count('class="option rec"'), 1)
+        self.assertIn('href="/approve?seller=1391&amp;network=testnet&amp;amount=1.5&amp;cap=1"', html)
+        ok = ck.check_seller('1391', 'testnet', 250_000, 1_000_000, FakeRegistry(agent()), person())
+        self.assertIn('href="/proof#paid"', app.page({**q, 'amount': '0.25'}, ok))
+
+    def test_approve_screen_names_the_payment_and_has_no_script(self):
+        import app
+        hold = ck.check_seller('1391', 'testnet', 1_500_000, 1_000_000, FakeRegistry(agent()), person())
+        q = {'seller': '1391', 'network': 'testnet', 'amount': '1.5', 'cap': '1'}
+        html = app.approve_page(q, hold)
+        self.assertIn('Approve 1.5 CCD to seller 1391?', html)
+        self.assertIn(hold.payee, html)
+        self.assertIn('href="/proof#approval"', html)
+        self.assertIn('answer=no', html)
+        self.assertNotIn('<script', html)
+        self.assertIn('Refused', app.approve_page({**q, 'answer': 'no'}, hold))
+        ok = ck.check_seller('1391', 'testnet', 250_000, 1_000_000, FakeRegistry(agent()), person())
+        self.assertIn('No approval needed.', app.approve_page({**q, 'amount': '0.25'}, ok))
+
+    def test_proof_screen_reads_the_saved_receipts(self):
+        import app
+        run = json.loads(app.PROOF_RUN.read_text())
+        appr = json.loads(app.PROOF_APPROVAL.read_text())
+        html = app.proof_page()
+        for step in run['steps'].values():
+            if step.get('explorer'):
+                self.assertIn(step['explorer'], html)
+        self.assertIn(appr['explorer'], html)
+        self.assertIn(appr['payment']['approval_nonce'], html)
+        self.assertIn('TEST APPROVER: script-held key, not a real person', html)
+        self.assertIn('22 Nov 2026', html)
+        for anchor in ('id="paid"', 'id="approved"', 'id="refused"', 'id="approval"'):
+            self.assertIn(anchor, html)
+        self.assertNotIn('<script', html)
+
 
 if __name__ == '__main__':
     unittest.main()
