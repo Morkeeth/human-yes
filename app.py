@@ -278,7 +278,7 @@ def result_html(rep, q=None):
         nxt, rows = 'Nothing will be sent.', [option('/proof#refused', 'See a refusal on testnet', 'Recorded run'),
                                               option('/', 'Try another request', rec=True)]
     else:
-        nxt, rows = 'Do not pay until a check succeeds.', [option(again, 'Check again', rec=True), other]
+        nxt, rows = 'Nothing will be sent.', [option(again, 'Check again', rec=True), other]
     return ('<section id="result"><p class="v v-%s">%s</p><p class="text">%s</p>'
             '<h2 class="question">%s</h2>%s%s</section>') % (
         CLASS[rep.verdict], escape(WORD.get(rep.verdict, rep.verdict)), escape(rep.summary), escape(nxt),
