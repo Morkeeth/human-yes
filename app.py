@@ -151,7 +151,7 @@ def result_html(rep):
 
 
 def page(q, rep=None):
-    seller = q.get('seller', '')
+    seller = q.get('seller', EXAMPLES[0][0])
     network = q.get('network', 'testnet')
     amount = q.get('amount', '0.25')
     cap = q.get('cap', '1')

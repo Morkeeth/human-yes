@@ -285,6 +285,11 @@ class Page(unittest.TestCase):
         self.assertIn('For teams that let AI agents buy', html)
         self.assertNotIn('<script', html)
 
+    def test_check_form_prefills_the_example_and_preserves_input(self):
+        import app
+        self.assertIn('id="seller" name="seller" value="1391"', app.page({}))
+        self.assertIn('id="seller" name="seller" value="1392"', app.page({"seller": "1392"}))
+
     def test_hold_links_to_the_approval_proof(self):
         import app
         rep = ck.check_seller('1391', 'testnet', 2_000_000, 1_000_000, FakeRegistry(agent()), person())

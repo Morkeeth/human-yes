@@ -2,9 +2,28 @@
 
 **A buying agent checks who it’s paying before it spends. Over budget, it waits for approval of that exact payment.**
 
+**Judges.** Start with the read-only proof below. To click through the live seller checks, launch the [local seller page](#check-any-seller-before-your-agent-pays-it) and try the prefilled seller, an over-budget payment, or a revoked seller. The wallet flow is optional.
+
+## Run the proof
+
+You need Python 3.11+, Node.js 20+, and internet access to GitHub, npm, and Concordium testnet. You need no wallet or keys, and the command sends no transactions.
+
+```sh
+git clone https://github.com/Morkeeth/human-yes.git
+cd human-yes
+(cd concordium && npm ci)
+python3 judge.py
+```
+
+If the testnet or registry is unavailable, the command stops with an error. When the explorer is reachable, you can still open the [saved transactions](#earlier-signed-testnet-run) and the [approval receipt](#check-the-over-budget-approval-yourself).
+
+The walkthrough checks payment controls against Concordium testnet. The recorded approval came from a **script-held test key** on a separate account on the same machine as the buyer key. For an approval signed in a real wallet, follow the [testnet wallet walkthrough](#buy-from-a-seller-with-your-own-wallet-testnet).
+
+Built for the [Concordium Trusted Agents Hackathon](https://www.encodeclub.com/programmes/concordium-trusted-agents-hackathon). The prototype checks registered sellers and settles in native CCD on testnet. The [1:43 demo video](https://github.com/Morkeeth/human-yes/releases/download/concordium-demo-v1/human-yes-concordium-demo.mp4) was recorded before the approval check below was added.
+
 ## Buy from a seller with your own wallet (testnet)
 
-You need Python 3.11+, Node.js 20+ and [Concordium Wallet for Web](https://chromewebstore.google.com/detail/concordium-wallet/mnnkpffndmickbiakofclnpoiajlegmg) set to **Testnet** with two accounts: a buyer and an approver. Give each account test CCD with the wallet's Request CCD button, one request per account ([Concordium docs](https://docs.concordium.com/en/mainnet/docs/plt/setup-guide/request-ccd.html)). No wallet? Check any seller on the page at `/` or run `python3 judge.py`, both below.
+You need Python 3.11+, Node.js 20+ and [Concordium Wallet for Web](https://chromewebstore.google.com/detail/concordium-wallet/mnnkpffndmickbiakofclnpoiajlegmg) set to **Testnet** with two accounts: a buyer and an approver. Give each account test CCD with the wallet's Request CCD button, one request per account ([Concordium docs](https://docs.concordium.com/en/mainnet/docs/plt/setup-guide/request-ccd.html)). For read-only checks, use the [seller page](#check-any-seller-before-your-agent-pays-it) or [run the proof](#run-the-proof).
 
 ```sh
 git clone https://github.com/Morkeeth/human-yes.git
@@ -51,23 +70,6 @@ Each check answers four questions from live chain data:
 The report gives one of four verdicts on its own line. `PAY` (exit 0): every check passed and the amount is within your cap. `HOLD FOR APPROVAL` (exit 2): the checks passed, the amount is over your cap. `REFUSE` (exit 1): a check failed. `CANNOT VERIFY` (exit 3): the registry or node did not answer, returned an error, or sent a seller record the check cannot read, so do not pay. A buying agent can pay only when the exit code is 0, or call `GET /api/check?seller=1391&amount=0.25&cap=1` on the local page for JSON.
 
 A pass means a real, identifiable person is accountable for the seller. It does not prove the seller is honest.
-
-## Run the proof
-
-You need Python 3.11+, Node.js 20+, and internet access to GitHub, npm, and Concordium testnet. You need no wallet or keys, and the command sends no transactions.
-
-```sh
-git clone https://github.com/Morkeeth/human-yes.git
-cd human-yes
-(cd concordium && npm ci)
-python3 judge.py
-```
-
-**What this proves:** the payment controls work on Concordium testnet.
-
-**What this does not prove:** that a person approved the recorded payment. That receipt's approver is a **script-held test key** on a separate account, held on the same machine as the buyer key. For an approval signed in a real wallet, run the purchase at the top of this page.
-
-Built for the [Concordium Trusted Agents Hackathon](https://www.encodeclub.com/programmes/concordium-trusted-agents-hackathon). The prototype checks registered sellers and settles in native CCD on testnet. The [1:43 demo video](https://github.com/Morkeeth/human-yes/releases/download/concordium-demo-v1/human-yes-concordium-demo.mp4) was recorded before the approval check below was added.
 
 ## What the command checks
 
