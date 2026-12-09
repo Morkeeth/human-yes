@@ -60,10 +60,11 @@ h1{font-size:var(--number);line-height:1.05;font-weight:500;letter-spacing:-.02e
 .options{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .option{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:56px;padding:12px 0;
 border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;transition:background 120ms var(--ease-out);touch-action:manipulation;-webkit-user-select:none;user-select:none}
-.option:active{background:var(--wash)}
+.option:active{background:var(--wash);transition:none}
+.primary:active{background:#0039cc}
 @media (hover:hover) and (pointer:fine){.option:hover{background:var(--wash)}}
 .option:focus-visible,.primary:focus-visible,summary:focus-visible,.seg input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}
-.option .sub{display:block;font-size:var(--meta);color:var(--soft)}
+.option .sub{display:block;font-size:var(--meta);color:var(--soft);letter-spacing:.01em}
 .option .end{flex:none;font-size:var(--meta);color:var(--soft)}
 .option.rec .end{color:var(--blue)}
 .note{font-size:var(--meta);color:var(--soft);margin:var(--s2) 0 0}
@@ -161,7 +162,8 @@ def ccd(micro):
 
 def when(stamp):
     try:
-        return datetime.fromisoformat(str(stamp)).astimezone(timezone.utc).strftime('%-d %b %Y, %H:%M UTC')
+        d = datetime.fromisoformat(str(stamp)).astimezone(timezone.utc)
+        return '%d %s' % (d.day, d.strftime('%b %Y, %H:%M UTC'))
     except ValueError:
         return str(stamp)
 
@@ -169,7 +171,8 @@ def when(stamp):
 def run_day(run_id):
     # Run ids end in the Unix time the run started, as in proof/live-run.json.
     try:
-        return datetime.fromtimestamp(int(str(run_id).rsplit('-', 1)[1]), timezone.utc).strftime('%-d %b %Y')
+        d = datetime.fromtimestamp(int(str(run_id).rsplit('-', 1)[1]), timezone.utc)
+        return '%d %s' % (d.day, d.strftime('%b %Y'))
     except (IndexError, ValueError, OverflowError, OSError):
         return 'date not recorded'
 
@@ -318,6 +321,19 @@ def page(q, rep=None):
     return shell('Human Yes · check a seller agent before you pay it', 0, body)
 
 
+def matches_recorded(rep, seller, network, amount, cap):
+    """True when this request is the payment approved in proof/approval-run.json: same seller, payee, amount, cap."""
+    appr = load(PROOF_APPROVAL) or {}
+    pay = appr.get('payment', {})
+    try:
+        micro, cap_micro = ck.parse_ccd(amount, 'Amount'), ck.parse_ccd(cap, 'Cap')
+    except ValueError:
+        return False
+    return (network == pay.get('network') and 'ccd:%s:%s' % (network, seller) == pay.get('seller')
+            and rep.payee == pay.get('payee') and str(micro) == str(pay.get('amount_micro_ccd'))
+            and cap_micro == appr.get('budget_micro_ccd'))
+
+
 def approve_page(q, rep):
     seller, network = q.get('seller', ''), q.get('network', 'testnet')
     amount, cap = q.get('amount', ''), q.get('cap', '1')
@@ -328,13 +344,13 @@ def approve_page(q, rep):
             escape(WORD.get(rep.verdict, rep.verdict).lower()), options([option(back, 'See the check', rec=True)]))
         return shell('Human Yes · approval', 2, body)
     if q.get('answer') == 'no':
-        body = ('<p class="v v-REFUSE">Refused</p><p class="text">The approver said no. The payment of %s CCD to '
-                'seller %s stays unsent, and the buying agent cannot retry it with this request.</p>'
+        body = ('<p class="v v-REFUSE">Refused</p><p class="text">Nothing was sent. Without a signed approval, '
+                'the payment guard holds %s CCD to seller %s. The recorded run shows the same hold.</p>'
                 '<h2 class="question">What next?</h2>%s') % (
             escape(amount), escape(seller), options([option('/', 'Try another request', rec=True),
-                                                     option('/proof#approved', 'See an approved run on testnet')]))
-        return shell('Human Yes · refused', 3, body)
-    recorded = (seller, network, amount, cap) == ('1391', 'testnet', '1.5', '1')
+                                                     option('/proof#held', 'See the hold on testnet')]))
+        return shell('Human Yes · refused', 2, body)
+    recorded = matches_recorded(rep, seller, network, amount, cap)
     kv = ('<dl><dt>Payee</dt><dd>%s</dd><dt>Amount</dt><dd>%s CCD</dd><dt>Your cap</dt><dd>%s CCD</dd>'
           '<dt>Seller</dt><dd>%s on %s</dd></dl>') % (
         escape(rep.payee or ''), escape(amount), escape(cap), escape(seller), escape(network))
@@ -344,9 +360,10 @@ def approve_page(q, rep):
             'is refused.</p><div class="kv">%s</div>'
             '<h2 class="question">Your answer</h2>%s') % (
         escape(amount), escape(seller), kv, options([
-            option('/proof#approval', 'Yes, see this exact request signed' if recorded else 'See a signed approval',
+            option('/proof#approval', 'Yes, see this same payment approved' if recorded else 'See a signed approval',
                    'Recorded on testnet, no wallet needed', rec=True),
-            option('/buy', 'Yes, sign it with my own wallet', 'Concordium Wallet for Web, testnet'),
+            *([option('/buy', 'Yes, sign it with my own wallet', 'Concordium Wallet for Web, testnet')]
+              if network == 'testnet' else []),
             option('/approve?' + urlencode({**{k: q[k] for k in ('seller', 'network', 'amount', 'cap') if k in q},
                                            'answer': 'no'}), 'No, refuse it')]))
     return shell('Human Yes · approve', 2, body)

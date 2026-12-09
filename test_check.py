@@ -347,6 +347,22 @@ class Page(unittest.TestCase):
             self.assertIn(anchor, html)
         self.assertNotIn('<script', html)
 
+    def test_query_values_are_escaped_on_new_screens(self):
+        import app
+        bad = '"><script>alert(1)</script>'
+        hold = ck.check_seller('1391', 'testnet', 1_500_000, 1_000_000, FakeRegistry(agent()), person())
+        q = {'seller': bad, 'network': 'testnet', 'amount': bad, 'cap': bad}
+        for html in (app.approve_page(q, hold), app.approve_page({**q, 'answer': 'no'}, hold), app.page(q, hold)):
+            self.assertNotIn('<script', html)
+            self.assertIn('&lt;script&gt;', html)
+
+    def test_mainnet_approval_does_not_offer_the_testnet_wallet(self):
+        import app
+        hold = ck.check_seller('1391', 'mainnet', 1_500_000, 1_000_000, FakeRegistry(agent()), person())
+        q = {'seller': '1391', 'network': 'mainnet', 'amount': '1.5', 'cap': '1'}
+        self.assertNotIn('href="/buy"><span>Yes, sign', app.approve_page(q, hold))
+        self.assertIn('href="/buy"><span>Yes, sign', app.approve_page({**q, 'network': 'testnet'}, hold))
+
 
 if __name__ == '__main__':
     unittest.main()
